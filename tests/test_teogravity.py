@@ -121,7 +121,12 @@ class ConfigTests(unittest.TestCase):
 class RuntimeTests(unittest.TestCase):
     def test_primary_cli_is_plain_interactive_without_agent_or_print(self):
         self.assertEqual(tg.cli_command(Path("/official/agy"), []), ["/official/agy"])
-        self.assertEqual(tg.cli_command(Path("/official/agy"), ["--", "--continue"]), ["/official/agy", "--continue"])
+        self.assertEqual(tg.cli_command(Path("/official/agy"), ["--", "--effort", "medium"]), ["/official/agy", "--effort", "medium"])
+
+    def test_unverified_conversation_agent_cannot_be_resumed(self):
+        for args in (["--continue"], ["-c"], ["--resume=id"], ["--conversation", "id"], ["-rid"]):
+            with self.subTest(args=args), self.assertRaisesRegex(tg.Error, "default"):
+                tg.cli_command(Path("/official/agy"), args)
 
     def test_custom_agent_and_per_request_headless_rejected(self):
         for args in (["--agent", "custom"], ["--agent=custom"], ["-p", "hi"], ["-phi"],

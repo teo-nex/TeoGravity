@@ -2,7 +2,7 @@
 
 - Основной клиент: **официальный Antigravity CLI 1.5.19, macOS arm64**. Архив и SHA-512 взяты из [официального manifest Google](https://antigravity-cli-auto-updater-974169037036.us-central1.run.app/manifests/darwin_arm64.json) 2026-11-28 и закреплены в `supported-builds.json`.
 - CLI не модифицируется и не переподписывается. Проверяются SHA-512 архива, подпись Apple с Team ID Google `EQHXZ8M8AV` и локальный receipt. Официальный shell installer не выполняется; бинарник не включён в Git.
-- Режимы и флаги CLI описаны в [официальном справочнике](https://antigravity.google/docs/cli/reference). Документация описывает `--agent` как выбор агента; подтверждения универсального множителя расхода ×4 нет. Наш launcher не измеряет и не подменяет квоты Google.
+- Режимы и флаги CLI описаны в [официальном справочнике](https://antigravity.google/docs/cli/reference). В [issue #1890](https://github.com/google-antigravity/antigravity-cli/issues/1890#issuecomment-7228660501) команда подтвердила повышенную ставку custom agents, а автор обращения измерил ×4. Это не штраф за любой сторонний клиент или прокси. Наш launcher не подменяет квоты Google; локальное сравнение списаний ещё не проведено.
 - Базовое приложение: **Google Antigravity App 2.35.2, macOS arm64**, подпись Google LLC, Team ID `EQHXZ8M8AV`.
 - Официальная [страница выпусков](https://antigravity.google/releases), execution ID `4585983447007232`, проверена 2026-11-28.
 - Pin language_server и URL закреплены в `supported-builds.json`. Репозиторий не предоставляет приложение Google под собственной лицензией.

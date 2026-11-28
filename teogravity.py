@@ -21,7 +21,7 @@ import time
 import urllib.request
 import urllib.parse
 
-VERSION = "0.2.0"
+VERSION = "0.2.1"
 ROOT = Path(__file__).resolve().parent
 STATE = Path.home() / "Library/Application Support/TeoGravity"
 CONFIG = STATE / "config.json"
@@ -162,6 +162,10 @@ def cli_command(binary, arguments):
         flag = value.split("=", 1)[0]
         if flag in ("--agent", "-p", "--print", "--prompt", "--remote-agent") or (value.startswith("-p") and not value.startswith("--")):
             raise Error("TeoGravity запускает обычный интерактивный CLI без --agent и headless-режима.")
+        if flag in ("--continue", "--conversation", "--resume", "-c", "-r") or (
+            value.startswith(("-c", "-r")) and not value.startswith("--")
+        ):
+            raise Error("Нужна новая default-сессия: тип агента в старой беседе не проверен. См. docs/QUOTA.md.")
     if forwarded and not forwarded[0].startswith("-"):
         raise Error("Основной запуск предназначен для интерактивного CLI, не для API/ACP-моста.")
     return [str(binary)] + forwarded
@@ -175,7 +179,7 @@ def launch_cli(args):
     with tunnel(config) as ssh:
         print("Официальный CLI, выход через VPS:", json.dumps(trace(config["socks_port"]), ensure_ascii=False), flush=True)
         # Inherit the actual terminal; one persistent official TUI session, no API bridge.
-        proc = subprocess.Popen(command, env=cli_environment(config["socks_port"]))
+        proc = subprocess.Popen(command, cwd=ROOT, env=cli_environment(config["socks_port"]))
         try:
             while proc.poll() is None:
                 if ssh.poll() is not None:
