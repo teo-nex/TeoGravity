@@ -24,6 +24,22 @@ TeoGravity запускает default agent, а проектный hook блок
 
 Старая копия desktop App сохранена как отдельный дополнительный режим: `./start-desktop.command`. Она **не** перенаправляется через CLI, и её не следует считать проверкой нового CLI-маршрута. Ниже описана её установка; для основного CLI она не нужна.
 
+## Optional Linux x64 CLI eligibility patch
+
+For an already installed **Linux x64 Antigravity CLI 1.5.19**, an explicit patch command disables the local eligibility screen shown after OAuth, including a regional denial:
+
+```sh
+python3 teogravity.py cli-patch --path "$HOME/.local/bin/agy"
+# Restore the original executable:
+python3 teogravity.py cli-patch --path "$HOME/.local/bin/agy" --restore
+```
+
+Close CLI sessions before patching. The command accepts only the exact original or patched SHA-256 pinned in `supported-builds.json`, checks the instruction bytes, retains a verified `agy.agybak`, and stages an atomic replacement with the executable permissions preserved. Unknown builds, symlinks and mismatched backups are refused. Existing backups are never overwritten. No executable, account data or credentials are included in the repository.
+
+This changes the shared client eligibility branch, not only a country-specific check. OAuth and Google's server checks remain in place. The local four-byte change and CLI process startup were observed; a completed model response after patching has **not** been verified. Updates can replace the patch and require a newly verified build pin.
+
+This standalone command does not install Linux CLI support or change the managed `cli-install` / `cli` verification path described above. It applies to an executable that you installed yourself on Linux, including one installed by the Linux `cli-install` from this repository; run it through your existing proxy launcher.
+
 ## Что нужно
 
 - Linux x86_64 с glibc или Mac с Apple Silicon и macOS 13+. На обеих платформах нужны Python 3.10+, OpenSSH и curl. Проверка подписи на macOS использует штатный codesign.
