@@ -1,0 +1,17 @@
+{
+  "teogravity-default-agents": {
+    "enabled": true,
+    "PreToolUse": [
+      {
+        "matcher": "^(invoke_subagent|define_subagent)$",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 ./scripts/default_agent_guard.py",
+            "timeout": 5
+          }
+        ]
+      }
+    ]
+  }
+}
