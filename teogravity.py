@@ -8,6 +8,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import platform
 import plistlib
 import re
 import shutil
@@ -23,7 +24,7 @@ import urllib.parse
 
 VERSION = "0.2.1"
 ROOT = Path(__file__).resolve().parent
-STATE = Path.home() / "Library/Application Support/TeoGravity"
+STATE = Path.home() / (".local/state/teogravity" if sys.platform == "linux" else "Library/Application Support/TeoGravity")
 CONFIG = STATE / "config.json"
 DEFAULT_APP = Path.home() / "Applications/TeoGravity.app"
 LS_REL = Path("Contents/Resources/bin/language_server")
@@ -82,15 +83,24 @@ def manifest():
 
 
 def cli_spec():
-    return json.loads((ROOT / "supported-builds.json").read_text())["cli-macos-arm64"]
+    key = "cli-linux-x64" if sys.platform == "linux" else "cli-macos-arm64"
+    return json.loads((ROOT / "supported-builds.json").read_text())[key]
+
+
+def check_cli_platform():
+    if (sys.platform, platform.machine()) not in (("darwin", "arm64"), ("linux", "x86_64")):
+        raise Error("Официальный CLI поддерживается на Linux x86_64 и macOS Apple Silicon.")
+
+
+def verify_cli_signature(binary):
+    if sys.platform == "darwin":
+        run(["/usr/bin/codesign", "--verify", "--strict", binary])
+        run(["/usr/bin/codesign", "--verify", '-R=anchor apple generic and certificate leaf[subject.OU] = "EQHXZ8M8AV"', binary])
 
 
 def install_cli(args):
     """Install the exact unmodified official CLI; never execute a remote shell script."""
-    mac_only()
-    import platform
-    if platform.machine() != "arm64":
-        raise Error("Закреплённый официальный CLI предназначен для Apple Silicon.")
+    check_cli_platform()
     spec = cli_spec()
     target_dir = STATE / "cli"
     target_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
@@ -119,8 +129,7 @@ def install_cli(args):
             with tar.extractfile(member) as source, staged.open("wb") as output:
                 shutil.copyfileobj(source, output)
         staged.chmod(0o700)
-        run(["/usr/bin/codesign", "--verify", "--strict", staged])
-        run(["/usr/bin/codesign", "--verify", '-R=anchor apple generic and certificate leaf[subject.OU] = "EQHXZ8M8AV"', staged])
+        verify_cli_signature(staged)
         receipt = {"version": spec["version"], "sha256": digest(staged), "archive_sha512": spec["sha512"],
                    "unmodified_google_binary": True}
         os.rename(staged, binary)
@@ -136,8 +145,7 @@ def verify_cli():
     receipt = json.loads(receipt_path.read_text())
     if receipt.get("archive_sha512") != cli_spec()["sha512"] or digest(binary) != receipt.get("sha256"):
         raise Error("Официальный CLI изменился после установки; запуск остановлен.")
-    run(["/usr/bin/codesign", "--verify", "--strict", binary])
-    run(["/usr/bin/codesign", "--verify", '-R=anchor apple generic and certificate leaf[subject.OU] = "EQHXZ8M8AV"', binary])
+    verify_cli_signature(binary)
     return binary
 
 
@@ -172,11 +180,11 @@ def cli_command(binary, arguments):
 
 
 def launch_cli(args):
-    mac_only()
+    check_cli_platform()
     binary = verify_cli()
     config = load_config()
     command = cli_command(binary, args.cli_args)
-    with tunnel(config) as ssh:
+    with tunnel(config, ssh_config=args.ssh_config) as ssh:
         print("Официальный CLI, выход через VPS:", json.dumps(trace(config["socks_port"]), ensure_ascii=False), flush=True)
         # Inherit the actual terminal; one persistent official TUI session, no API bridge.
         proc = subprocess.Popen(command, cwd=ROOT, env=cli_environment(config["socks_port"]))
@@ -210,10 +218,12 @@ def ssh_base(alias):
 
 
 def configure(args):
-    mac_only()
+    if sys.platform != "linux":
+        mac_only()
     alias = validate_alias(args.ssh_alias)
-    config = {"ssh_alias": alias, "socks_port": validate_port(args.port),
-              "app": str(DEFAULT_APP), "profile": str(STATE / "profile")}
+    config = {"ssh_alias": alias, "socks_port": validate_port(args.port)}
+    if sys.platform == "darwin":
+        config.update(app=str(DEFAULT_APP), profile=str(STATE / "profile"))
     if CONFIG.exists() and not args.replace:
         raise Error("Конфигурация уже есть; для изменений используйте configure --replace.")
     atomic_json(CONFIG, config)
@@ -227,7 +237,7 @@ def load_config(path=CONFIG):
     c = json.loads(path.read_text())
     validate_alias(c["ssh_alias"])
     validate_port(c["socks_port"])
-    if not Path(c["app"]).is_absolute() or not Path(c["profile"]).is_absolute():
+    if sys.platform == "darwin" and (not Path(c["app"]).is_absolute() or not Path(c["profile"]).is_absolute()):
         raise Error("Пути приложения и профиля должны быть абсолютными.")
     return c
 
@@ -345,7 +355,7 @@ def private_log(path):
 
 
 @contextlib.contextmanager
-def tunnel(config):
+def tunnel(config, *, ssh_config=None):
     port = config["socks_port"]
     with socket.socket() as probe:
         try:
@@ -357,7 +367,11 @@ def tunnel(config):
     if log_path.is_symlink():
         raise Error("SSH log является симлинком.")
     with private_log(log_path) as log:
-        proc = subprocess.Popen(ssh_base(config["ssh_alias"]) + ["-N", "-D", f"127.0.0.1:{port}", config["ssh_alias"]],
+        command = ssh_base(config["ssh_alias"])
+        if ssh_config is not None:
+            command.extend(("-F", str(ssh_config.expanduser())))
+        command.extend(("-N", "-D", f"127.0.0.1:{port}", config["ssh_alias"]))
+        proc = subprocess.Popen(command,
                                 stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=log, start_new_session=True)
         try:
             deadline = time.monotonic() + 15
@@ -396,7 +410,7 @@ def stop_owned(proc):
 
 def trace(port):
     result = run(["/usr/bin/curl", "--fail", "--silent", "--show-error", "--max-time", "20",
-                  "--socks5-hostname", f"127.0.0.1:{port}", "https://www.cloudflare.com/cdn-cgi/trace"])
+                  "--noproxy", "", "--socks5-hostname", f"127.0.0.1:{port}", "https://www.cloudflare.com/cdn-cgi/trace"])
     fields = dict(line.split("=", 1) for line in result.stdout.decode().splitlines() if "=" in line)
     return {k: fields.get(k) for k in ("loc", "warp", "tls")}
 
@@ -479,6 +493,7 @@ def main():
     sub.add_parser("launch", help="Запустить копию и её SSH-туннель").set_defaults(func=launch)
     sub.add_parser("cli-install", help="Установить закреплённый неизменённый официальный CLI").set_defaults(func=install_cli)
     cli = sub.add_parser("cli", help="Прямой запуск официального CLI через свой VPS")
+    cli.add_argument("--ssh-config", type=Path, help="Использовать отдельный файл конфигурации OpenSSH")
     cli.add_argument("cli_args", nargs=argparse.REMAINDER, help="Аргументы agy после --")
     cli.set_defaults(func=launch_cli)
     args = parser.parse_args()
