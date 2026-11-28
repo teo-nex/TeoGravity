@@ -1,20 +1,20 @@
 # Свой VPS и SSH
 
-Здесь не требуется серверная прокладка с Google OAuth: VPS выполняет обычный SSH dynamic forwarding, а Google-вход остаётся на Mac. Не устанавливайте на VPS общий Google-аккаунт, чужой unlocker, relay или TLS-перехватчик.
+VPS выполняет обычный SSH dynamic forwarding, а вход в Google остаётся на вашем компьютере. Не устанавливайте на VPS общий Google-аккаунт, чужой unlocker, relay или TLS-перехватчик.
 
 ## Пользователь и доступ
 
-На принадлежащем вам VPS с OpenSSH создайте отдельного пользователя, например `teogravity`, и добавьте **свой публичный** ключ в его `authorized_keys`. Если нужен новый ключ на Mac:
+На принадлежащем вам VPS с OpenSSH создайте отдельного пользователя, например `teogravity`, и добавьте **свой публичный** ключ в его `authorized_keys`. Если нужен новый ключ:
 
 ```sh
 ssh-keygen -t ed25519 -f ~/.ssh/id_ed25519_teogravity -C teogravity
 ```
 
-Приватный файл остаётся на Mac. Публичный файл с суффиксом `.pub` добавьте через консоль своего провайдера/администратора. Пароль ключа вводится локально; для BatchMode загрузите ключ в ssh-agent.
+Приватный файл остаётся на вашем компьютере. Публичный файл с суффиксом `.pub` добавьте через консоль своего провайдера/администратора. Пароль ключа вводится локально; для BatchMode загрузите ключ в ssh-agent.
 
 Убедитесь у администратора, что пользователю разрешены `AllowTcpForwarding local` (или `yes`) и исходящий HTTPS/DNS. Нельзя просто отключать firewall или менять глобальную SSH-аутентификацию. Если хотите ограничить именно эту учётную запись, администратор может использовать `Match User teogravity` с `AllowTcpForwarding local`, `AllowAgentForwarding no`, `X11Forwarding no`, `PermitTTY no`. Перед применением — `sshd -t`, сохранённый root-сеанс и проверка фактических Match/Include; одна вставка не гарантирует совместимость со всеми ОС.
 
-## Настройка Mac
+## Настройка SSH на компьютере
 
 Добавьте вручную в `~/.ssh/config`, заменив адрес/пользователя на свои:
 
@@ -42,8 +42,11 @@ Launcher использует `StrictHostKeyChecking=yes`, `BatchMode=yes`, `-N 
 
 ```sh
 python3 teogravity.py configure --ssh-alias teogravity-vps
-python3 teogravity.py doctor --network
+python3 teogravity.py cli-install
+python3 teogravity.py cli
 ```
+
+Для CLI с отдельным файлом OpenSSH используйте `python3 teogravity.py cli --ssh-config ~/.ssh/config`. Для desktop-копии на macOS маршрут можно проверить через `python3 teogravity.py doctor --network`.
 
 Если порт занят, выберите свободный своим configure с `--port 18936 --replace`. Чужой процесс на занятом порту установщик не использует.
 
