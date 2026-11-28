@@ -8,6 +8,15 @@
     "expected_rewrites": {"ineligible": 13, "https_proxy": 1},
     "verified_on": "2026-11-28"
   },
+  "cli-patch-linux-x64": {
+    "version": "1.5.19",
+    "official_archive_url": "https://storage.googleapis.com/antigravity-public/antigravity-cli/1.5.19-4821414830800896/linux-x64/cli_linux_x64.tar.gz",
+    "original_sha256": "1030610322de110757a2e4b811187ba06ff14a81a8f1cb10ac66935690250cbe",
+    "patched_sha256": "adf734461183a891f1bc46ee116e85412921c6ebfae500f27ea509756175ea4a",
+    "offset": 170082482,
+    "before": "80 79 08 00",
+    "after": "48 85 c9 90"
+  },
   "cli-macos-arm64": {
     "version": "1.5.19",
     "official_manifest_url": "https://antigravity-cli-auto-updater-974169037036.us-central1.run.app/manifests/darwin_arm64.json",

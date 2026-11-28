@@ -2,6 +2,12 @@
 
 Дата: 2026-11-28. Этот файл описывает конкретный исходный Mac, а не результат для всех пользователей.
 
+## Optional Linux x64 eligibility patch
+
+- On 2026-11-28, the installed Linux x64 CLI 1.5.19 was patched locally: four bytes at file offset `0x0a2340b2`, from `80 79 08 00` to `48 85 c9 90`. The backup SHA-256 matches `original_sha256` in `supported-builds.json`; the changed executable matches `patched_sha256`. Every byte outside that range was compared and remained unchanged; executable permissions remained present.
+- The patched CLI process started through the existing SSH SOCKS launcher in a separate terminal. A completed model response and server eligibility after this change have not been verified.
+- These observations concern the local executable patch. The `cli-patch` / `--restore` implementation was additionally exercised locally with synthetic pinned files (apply, backup integrity, permissions, restore, idempotence, refusal of unknown hashes); the real pinned binary path is covered by the recorded hash checks above. Its checks reject unknown hashes and verify both the backup and staged replacement before replacing the target.
+
 ## Основной официальный CLI
 
 - Закреплённый CLI 1.5.19 скачан из официального архива. SHA-512 и оригинальная подпись Google проверены; бинарник не изменялся.
