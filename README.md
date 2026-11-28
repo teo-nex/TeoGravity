@@ -38,7 +38,7 @@ Close CLI sessions before patching. The command accepts only the exact original 
 
 This changes the shared client eligibility branch, not only a country-specific check. OAuth and Google's server checks remain in place. The local four-byte change and CLI process startup were observed; a completed model response after patching has **not** been verified. Updates can replace the patch and require a newly verified build pin.
 
-This standalone command does not install Linux CLI support or change the macOS `cli-install` / `cli` verification path described above. Run the Linux executable through your existing proxy launcher; Linux installation and launcher integration are proposed separately in [PR #1](https://github.com/teo-nex/TeoGravity/pull/1).
+This standalone command does not install Linux CLI support or change the managed `cli-install` / `cli` verification path described above. It applies to an executable that you installed yourself on Linux, including one installed by the Linux `cli-install` from this repository; run it through your existing proxy launcher.
 
 ## Что нужно
 
