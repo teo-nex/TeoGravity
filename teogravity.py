@@ -16,11 +16,12 @@ import socket
 import subprocess
 import sys
 import tempfile
+import tarfile
 import time
 import urllib.request
 import urllib.parse
 
-VERSION = "0.1.0"
+VERSION = "0.2.0"
 ROOT = Path(__file__).resolve().parent
 STATE = Path.home() / "Library/Application Support/TeoGravity"
 CONFIG = STATE / "config.json"
@@ -78,6 +79,112 @@ def atomic_json(path, data):
 
 def manifest():
     return json.loads((ROOT / "supported-builds.json").read_text())["macos-arm64"]
+
+
+def cli_spec():
+    return json.loads((ROOT / "supported-builds.json").read_text())["cli-macos-arm64"]
+
+
+def install_cli(args):
+    """Install the exact unmodified official CLI; never execute a remote shell script."""
+    mac_only()
+    import platform
+    if platform.machine() != "arm64":
+        raise Error("Закреплённый официальный CLI предназначен для Apple Silicon.")
+    spec = cli_spec()
+    target_dir = STATE / "cli"
+    target_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
+    binary = target_dir / "agy"
+    if binary.exists() or binary.is_symlink():
+        verify_cli()
+        print("Проверенный официальный CLI уже установлен.")
+        return
+    with tempfile.TemporaryDirectory(prefix="install-", dir=target_dir) as tmp:
+        archive = Path(tmp) / "official.tar.gz"
+        checksum = hashlib.sha512()
+        with urllib.request.urlopen(spec["official_archive_url"], timeout=60) as response, archive.open("wb") as output:
+            url = urllib.parse.urlsplit(response.url)
+            if url.scheme != "https" or url.hostname != "storage.googleapis.com":
+                raise Error("Неожиданный адрес официального CLI.")
+            for block in iter(lambda: response.read(1024 * 1024), b""):
+                checksum.update(block)
+                output.write(block)
+        if checksum.hexdigest() != spec["sha512"]:
+            raise Error("SHA-512 официального CLI не совпал; установка остановлена.")
+        staged = Path(tmp) / "agy"
+        with tarfile.open(archive, "r:gz") as tar:
+            member = tar.getmember("antigravity")
+            if not member.isfile() or not 0 < member.size < 1024 * 1024 * 1024:
+                raise Error("Некорректный executable в архиве CLI.")
+            with tar.extractfile(member) as source, staged.open("wb") as output:
+                shutil.copyfileobj(source, output)
+        staged.chmod(0o700)
+        run(["/usr/bin/codesign", "--verify", "--strict", staged])
+        run(["/usr/bin/codesign", "--verify", '-R=anchor apple generic and certificate leaf[subject.OU] = "EQHXZ8M8AV"', staged])
+        receipt = {"version": spec["version"], "sha256": digest(staged), "archive_sha512": spec["sha512"],
+                   "unmodified_google_binary": True}
+        os.rename(staged, binary)
+    atomic_json(STATE / "cli-installation.json", receipt)
+    print(f"Установлен неизменённый официальный Antigravity CLI {spec['version']}.")
+
+
+def verify_cli():
+    binary = STATE / "cli/agy"
+    receipt_path = STATE / "cli-installation.json"
+    if binary.is_symlink() or not binary.is_file() or not receipt_path.is_file():
+        raise Error("Сначала выполните python3 teogravity.py cli-install.")
+    receipt = json.loads(receipt_path.read_text())
+    if receipt.get("archive_sha512") != cli_spec()["sha512"] or digest(binary) != receipt.get("sha256"):
+        raise Error("Официальный CLI изменился после установки; запуск остановлен.")
+    run(["/usr/bin/codesign", "--verify", "--strict", binary])
+    run(["/usr/bin/codesign", "--verify", '-R=anchor apple generic and certificate leaf[subject.OU] = "EQHXZ8M8AV"', binary])
+    return binary
+
+
+def cli_environment(port):
+    env = proxy_env(port, None)
+    # No account-token extraction, header spoofing or third-party API fallback.
+    for key in ("AG_LS_PROXY", "GEMINI_API_KEY", "GOOGLE_API_KEY", "GOOGLE_GENAI_USE_VERTEXAI",
+                "GOOGLE_APPLICATION_CREDENTIALS", "OPENAI_API_KEY", "OPENAI_BASE_URL", "ANTHROPIC_API_KEY",
+                "ANTHROPIC_BASE_URL"):
+        env.pop(key, None)
+    env["AGY_CLI_DISABLE_AUTO_UPDATE"] = "true"
+    return env
+
+
+def cli_command(binary, arguments):
+    forwarded = list(arguments)
+    if forwarded[:1] == ["--"]:
+        forwarded.pop(0)
+    # TeoGravity's primary entry is an ordinary persistent TUI, not a custom
+    # agent or per-request/headless bridge. This is not a billing-rate claim.
+    for value in forwarded:
+        flag = value.split("=", 1)[0]
+        if flag in ("--agent", "-p", "--print", "--prompt", "--remote-agent") or (value.startswith("-p") and not value.startswith("--")):
+            raise Error("TeoGravity запускает обычный интерактивный CLI без --agent и headless-режима.")
+    if forwarded and not forwarded[0].startswith("-"):
+        raise Error("Основной запуск предназначен для интерактивного CLI, не для API/ACP-моста.")
+    return [str(binary)] + forwarded
+
+
+def launch_cli(args):
+    mac_only()
+    binary = verify_cli()
+    config = load_config()
+    command = cli_command(binary, args.cli_args)
+    with tunnel(config) as ssh:
+        print("Официальный CLI, выход через VPS:", json.dumps(trace(config["socks_port"]), ensure_ascii=False), flush=True)
+        # Inherit the actual terminal; one persistent official TUI session, no API bridge.
+        proc = subprocess.Popen(command, env=cli_environment(config["socks_port"]))
+        try:
+            while proc.poll() is None:
+                if ssh.poll() is not None:
+                    raise Error("SSH завершился; запущенный нами CLI будет остановлен.")
+                time.sleep(0.2)
+            if proc.returncode:
+                raise Error(f"Официальный CLI завершился с кодом {proc.returncode}.")
+        finally:
+            stop_owned(proc)
 
 
 def validate_alias(alias):
@@ -366,6 +473,10 @@ def main():
     doc.add_argument("--network", action="store_true", help="Также проверить SSH и страну выхода")
     doc.set_defaults(func=doctor)
     sub.add_parser("launch", help="Запустить копию и её SSH-туннель").set_defaults(func=launch)
+    sub.add_parser("cli-install", help="Установить закреплённый неизменённый официальный CLI").set_defaults(func=install_cli)
+    cli = sub.add_parser("cli", help="Прямой запуск официального CLI через свой VPS")
+    cli.add_argument("cli_args", nargs=argparse.REMAINDER, help="Аргументы agy после --")
+    cli.set_defaults(func=launch_cli)
     args = parser.parse_args()
     try:
         args.func(args)

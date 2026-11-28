@@ -119,6 +119,34 @@ class ConfigTests(unittest.TestCase):
 
 
 class RuntimeTests(unittest.TestCase):
+    def test_primary_cli_is_plain_interactive_without_agent_or_print(self):
+        self.assertEqual(tg.cli_command(Path("/official/agy"), []), ["/official/agy"])
+        self.assertEqual(tg.cli_command(Path("/official/agy"), ["--", "--continue"]), ["/official/agy", "--continue"])
+
+    def test_custom_agent_and_per_request_headless_rejected(self):
+        for args in (["--agent", "custom"], ["--agent=custom"], ["-p", "hi"], ["-phi"],
+                     ["--print=hi"], ["--prompt", "hi"], ["--remote-agent"], ["acp"]):
+            with self.subTest(args=args), self.assertRaises(tg.Error):
+                tg.cli_command(Path("/official/agy"), args)
+
+    def test_cli_environment_does_not_fall_back_to_external_api(self):
+        with mock.patch.dict(os.environ, {"GEMINI_API_KEY": "dummy", "OPENAI_BASE_URL": "https://example.invalid"}):
+            env = tg.cli_environment(18935)
+        self.assertNotIn("GEMINI_API_KEY", env)
+        self.assertNotIn("OPENAI_BASE_URL", env)
+        self.assertNotIn("AG_LS_PROXY", env)
+        self.assertEqual(env["AGY_CLI_DISABLE_AUTO_UPDATE"], "true")
+        self.assertEqual(env["HTTPS_PROXY"], "socks5://127.0.0.1:18935")
+
+    def test_official_cli_tampering_rejected_before_execution(self):
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(tg, "STATE", Path(tmp)):
+            (Path(tmp)/"cli").mkdir()
+            (Path(tmp)/"cli/agy").write_bytes(b"altered")
+            (Path(tmp)/"cli-installation.json").write_text(json.dumps({"sha256": "wrong", "archive_sha512": tg.cli_spec()["sha512"]}))
+            with mock.patch.object(tg, "run") as run, self.assertRaises(tg.Error):
+                tg.verify_cli()
+            run.assert_not_called()
+
     def test_process_environment_only_and_local_bypass(self):
         before = dict(os.environ)
         env = tg.proxy_env(18935, Path("/tmp/test-profile"))

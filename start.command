@@ -1,4 +1,4 @@
 #!/bin/zsh
 set -eu
 cd -- "${0:A:h}"
-exec python3 ./teogravity.py launch
+exec python3 ./teogravity.py cli
