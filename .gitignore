@@ -1,0 +1,16 @@
+__pycache__/
+*.pyc
+.DS_Store
+.venv/
+*.app/
+*.dmg
+*.zip
+*.log
+*.pem
+*.key
+id_ed25519*
+id_rsa*
+.env*
+config.local.json
+private/
+artifacts/
