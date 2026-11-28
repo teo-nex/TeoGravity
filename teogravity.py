@@ -98,6 +98,68 @@ def verify_cli_signature(binary):
         run(["/usr/bin/codesign", "--verify", '-R=anchor apple generic and certificate leaf[subject.OU] = "EQHXZ8M8AV"', binary])
 
 
+def patch_cli(args):
+    """Patch only the pinned Linux x64 eligibility screen, or restore its backup."""
+    if sys.platform != "linux":
+        raise Error("cli-patch currently supports only the pinned Linux x64 build.")
+    spec = json.loads((ROOT / "supported-builds.json").read_text())["cli-patch-linux-x64"]
+    binary = Path(args.path).expanduser().absolute()
+    backup = binary.with_name(binary.name + ".agybak")
+    if binary.is_symlink() or not binary.is_file() or backup.is_symlink():
+        raise Error("The CLI must be a regular file; CLI and backup symlinks are refused.")
+    data = binary.read_bytes()
+    current = hashlib.sha256(data).hexdigest()
+    original_hash, patched_hash = spec["original_sha256"], spec["patched_sha256"]
+    if current not in (original_hash, patched_hash):
+        raise Error("Unsupported or modified CLI: SHA-256 does not match the pinned build.")
+    if backup.exists() and (not backup.is_file() or digest(backup) != original_hash):
+        raise Error("Existing backup is not the pinned original; refusing to overwrite it.")
+    if args.restore:
+        if current == original_hash:
+            print("CLI is already original.")
+            return
+        if not backup.is_file():
+            raise Error("Verified .agybak backup is required to restore the CLI.")
+        replacement = backup.read_bytes()
+        expected_hash = original_hash
+    else:
+        if current == patched_hash:
+            if not backup.is_file():
+                raise Error("CLI is patched but its verified .agybak backup is missing.")
+            print("CLI eligibility screen is already patched.")
+            return
+        offset = spec["offset"]
+        before, after = bytes.fromhex(spec["before"]), bytes.fromhex(spec["after"])
+        if len(before) != len(after) or data[offset:offset + len(before)] != before:
+            raise Error("Eligibility instruction bytes do not match; patch stopped.")
+        replacement = data[:offset] + after + data[offset + len(before):]
+        expected_hash = patched_hash
+    if hashlib.sha256(replacement).hexdigest() != expected_hash:
+        raise Error("Replacement SHA-256 does not match; CLI left unchanged.")
+    if not backup.exists():
+        with backup.open("xb") as stream:
+            stream.write(data)
+            stream.flush()
+            os.fsync(stream.fileno())
+        shutil.copymode(binary, backup)
+    if digest(backup) != original_hash:
+        raise Error("Backup verification failed; CLI left unchanged.")
+    fd, name = tempfile.mkstemp(prefix=".teogravity-cli-", dir=binary.parent)
+    try:
+        with os.fdopen(fd, "wb") as stream:
+            stream.write(replacement)
+            stream.flush()
+            os.fsync(stream.fileno())
+        shutil.copymode(binary, name)
+        if digest(name) != expected_hash or binary.is_symlink() or digest(binary) != current:
+            raise Error("CLI changed during staging or staged verification failed.")
+        os.replace(name, binary)
+    finally:
+        if os.path.exists(name):
+            os.unlink(name)
+    print("Original CLI restored." if args.restore else "Local CLI eligibility screen patched; server eligibility is unchanged.")
+
+
 def install_cli(args):
     """Install the exact unmodified official CLI; never execute a remote shell script."""
     check_cli_platform()
@@ -492,6 +554,10 @@ def main():
     doc.set_defaults(func=doctor)
     sub.add_parser("launch", help="Запустить копию и её SSH-туннель").set_defaults(func=launch)
     sub.add_parser("cli-install", help="Установить закреплённый неизменённый официальный CLI").set_defaults(func=install_cli)
+    patch = sub.add_parser("cli-patch", help="Patch the pinned Linux x64 CLI eligibility screen")
+    patch.add_argument("--path", required=True, help="Path to the installed Linux x64 agy executable")
+    patch.add_argument("--restore", action="store_true", help="Restore the verified .agybak original")
+    patch.set_defaults(func=patch_cli)
     cli = sub.add_parser("cli", help="Прямой запуск официального CLI через свой VPS")
     cli.add_argument("--ssh-config", type=Path, help="Использовать отдельный файл конфигурации OpenSSH")
     cli.add_argument("cli_args", nargs=argparse.REMAINDER, help="Аргументы agy после --")
