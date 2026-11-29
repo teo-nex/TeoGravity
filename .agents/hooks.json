@@ -7,7 +7,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "python3 ./scripts/default_agent_guard.py",
+            "command": "python3 ../scripts/default_agent_guard.py",
             "timeout": 5
           }
         ]
