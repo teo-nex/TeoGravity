@@ -51,6 +51,8 @@ This standalone command does not install Linux CLI support or change the managed
 
 ## Дополнительно: прежняя desktop-копия
 
+Отправной точкой для desktop-режима TeoGravity стал AI Unlocker от confeden. Я взял за основу решения из [релизов confeden/Antigravity](https://github.com/confeden/Antigravity/releases) и доработал их под TeoGravity, написав свой установщик и запуск через личный VPS. Подробности — в [PROVENANCE.md](docs/PROVENANCE.md).
+
 ```sh
 git clone https://github.com/teo-nex/TeoGravity.git
 cd TeoGravity
