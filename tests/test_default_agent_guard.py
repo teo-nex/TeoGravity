@@ -17,8 +17,21 @@ class AgentQuotaGuardTests(unittest.TestCase):
     def test_builtin_roles_use_normal_permissions(self):
         self.assertEqual(decision(self.invoke("self", "research", "browser")), {"decision": "allow"})
 
+    def test_builtin_image_generator_allowed(self):
+        self.assertEqual(decision(self.invoke("image-generator")), {"decision": "allow"})
+        self.assertEqual(decision(self.invoke("research-google")), {"decision": "allow"})
+        self.assertEqual(decision(self.invoke("deepagent")), {"decision": "allow"})
+        self.assertEqual(decision(self.invoke("review-agent")), {"decision": "allow"})
+
+    def test_flat_type_name_fallback(self):
+        payload = {"toolCall": {"name": "invoke_subagent", "args": {"TypeName": "self"}}}
+        self.assertEqual(decision(payload), {"decision": "allow"})
+        payload = {"toolCall": {"name": "invoke_subagent", "args": {"TypeName": "custom-agent"}}}
+        self.assertEqual(decision(payload)["decision"], "deny")
+
     def test_one_custom_agent_blocks_the_entire_batch(self):
-        for names in [("flutter_a11y_agent",), ("research", "plugin:review"), ("default",), ("self ",)]:
+        for names in [("flutter_a11y_agent",), ("research", "plugin:review"), ("default",), ("self ",),
+                      ("research", "image-generator-x")]:
             with self.subTest(names=names):
                 self.assertEqual(decision(self.invoke(*names))["decision"], "deny")
 
