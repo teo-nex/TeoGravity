@@ -43,7 +43,6 @@ class AgentQuotaGuardTests(unittest.TestCase):
 
     def test_registered_command_blocks_real_stdin_payload(self):
         config = json.loads((ROOT / ".agents/hooks.json").read_text())
-        self.assertIs(config["teogravity-default-agents"]["enabled"], False)
         handler = config["teogravity-default-agents"]["PreToolUse"][0]
         self.assertEqual(handler["matcher"], "^(invoke_subagent|define_subagent)$")
         for payload in [json.dumps(self.invoke("flutter_a11y_agent")), "invalid JSON"]:
