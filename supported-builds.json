@@ -1,12 +1,12 @@
 {
   "macos-arm64": {
-    "version": "2.35.2",
-    "language_server_sha256": "8b11ecde9d089ebbe4511871e75bd046e04f33865c27b617e29a3c237a2bd575",
-    "official_dmg_url": "https://storage.googleapis.com/antigravity-public/antigravity-hub/2.35.2-4585983447007232/darwin-arm/Antigravity.dmg",
-    "dmg_size": 242102864,
+    "version": "2.38.0",
+    "language_server_sha256": "0d7240d37c78813e9b1f0a40b390f3314eddd0d392fc236ab08a2a78ed4a2dfa",
+    "official_dmg_url": "https://storage.googleapis.com/antigravity-public/antigravity-hub/2.38.0-4725664708952064/darwin-arm/Antigravity.dmg",
+    "dmg_sha256": "2091a419f4fc84fb253001cf16a791ce063c9a1029ac0a94e2b4635b38bcff81",
+    "dmg_size": 244076025,
     "google_team_id": "EQHXZ8M8AV",
-    "expected_rewrites": {"ineligible": 13, "https_proxy": 1},
-    "verified_on": "2026-11-28"
+    "verified_on": "2026-12-06"
   },
   "cli-patch-linux-x64": {
     "version": "1.5.19",
@@ -18,17 +18,17 @@
     "after": "48 85 c9 90"
   },
   "cli-macos-arm64": {
-    "version": "1.5.19",
+    "version": "1.5.25",
     "official_manifest_url": "https://antigravity-cli-auto-updater-974169037036.us-central1.run.app/manifests/darwin_arm64.json",
-    "official_archive_url": "https://storage.googleapis.com/antigravity-public/antigravity-cli/1.5.19-4821414830800896/darwin-arm/cli_mac_arm64.tar.gz",
-    "sha512": "d798b1b2f91eb88a43c304ea5075db13cb069f01219c3b9f370037dc2c89d7e6c36ee96f160f9019947c1f5b55e744d8102e8303271d618f70d71cdb0911b213",
-    "verified_on": "2026-11-28"
+    "official_archive_url": "https://storage.googleapis.com/antigravity-public/antigravity-cli/1.5.25-4542227695927296/darwin-arm/cli_mac_arm64.tar.gz",
+    "sha512": "e007426b67a3fbff14bd954c1061cb839b3229562731a5a4968448bddcf4a68c0d6d55e5ed6de0bbf049673e31a4fd3b50522848b6e0c142996ed79352c2e40a",
+    "verified_on": "2026-12-06"
   },
   "cli-linux-x64": {
-    "version": "1.5.19",
+    "version": "1.5.25",
     "official_manifest_url": "https://antigravity-cli-auto-updater-974169037036.us-central1.run.app/manifests/linux_amd64.json",
-    "official_archive_url": "https://storage.googleapis.com/antigravity-public/antigravity-cli/1.5.19-4821414830800896/linux-x64/cli_linux_x64.tar.gz",
-    "sha512": "8160da6ceef2b7b62bb4a630b54b3fb4ee5283377509230736880c4ba4815e848a25cf346954a98134b647eb2f5d34e0364e77fbf74367ffd7dc29c525ddd82d",
-    "verified_on": "2026-11-28"
+    "official_archive_url": "https://storage.googleapis.com/antigravity-public/antigravity-cli/1.5.25-4542227695927296/linux-x64/cli_linux_x64.tar.gz",
+    "sha512": "b14aeb6be86ba4111ed327e18c6b7b624bb17d34dbf9d72b9e3abb77af7caf1108a45fe6f480764f1e95adeb684bc4112642bc0ce4d5a7637a6eef74edf85e0a",
+    "verified_on": "2026-12-06"
   }
 }

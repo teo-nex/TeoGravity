@@ -22,13 +22,12 @@ import time
 import urllib.request
 import urllib.parse
 
-VERSION = "0.2.1"
+VERSION = "0.3.0"
 ROOT = Path(__file__).resolve().parent
 STATE = Path.home() / (".local/state/teogravity" if sys.platform == "linux" else "Library/Application Support/TeoGravity")
 CONFIG = STATE / "config.json"
 DEFAULT_APP = Path.home() / "Applications/TeoGravity.app"
 LS_REL = Path("Contents/Resources/bin/language_server")
-PATCHES = ((b"ineligible", b"inexigible", 13), (b"https_proxy", b"AG_LS_PROXY", 1))
 
 
 class Error(Exception):
@@ -166,8 +165,8 @@ def install_cli(args):
     spec = cli_spec()
     target_dir = STATE / "cli"
     target_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
-    binary = target_dir / "agy"
-    if binary.exists() or binary.is_symlink():
+    installed = target_dir / spec["version"]
+    if installed.exists() or installed.is_symlink():
         verify_cli()
         print("Проверенный официальный CLI уже установлен.")
         return
@@ -183,7 +182,9 @@ def install_cli(args):
                 output.write(block)
         if checksum.hexdigest() != spec["sha512"]:
             raise Error("SHA-512 официального CLI не совпал; установка остановлена.")
-        staged = Path(tmp) / "agy"
+        release = Path(tmp) / "release"
+        release.mkdir(mode=0o700)
+        staged = release / "agy"
         with tarfile.open(archive, "r:gz") as tar:
             member = tar.getmember("antigravity")
             if not member.isfile() or not 0 < member.size < 1024 * 1024 * 1024:
@@ -194,18 +195,27 @@ def install_cli(args):
         verify_cli_signature(staged)
         receipt = {"version": spec["version"], "sha256": digest(staged), "archive_sha512": spec["sha512"],
                    "unmodified_google_binary": True}
-        os.rename(staged, binary)
-    atomic_json(STATE / "cli-installation.json", receipt)
+        atomic_json(release / "receipt.json", receipt)
+        try:
+            release.rename(installed)
+        except OSError:
+            if not installed.is_dir():
+                raise
+            verify_cli()
     print(f"Установлен неизменённый официальный Antigravity CLI {spec['version']}.")
 
 
 def verify_cli():
-    binary = STATE / "cli/agy"
-    receipt_path = STATE / "cli-installation.json"
-    if binary.is_symlink() or not binary.is_file() or not receipt_path.is_file():
+    spec = cli_spec()
+    installed = STATE / "cli" / spec["version"]
+    binary = installed / "agy"
+    receipt_path = installed / "receipt.json"
+    if (installed.is_symlink() or binary.is_symlink() or not binary.is_file()
+            or receipt_path.is_symlink() or not receipt_path.is_file()):
         raise Error("Сначала выполните python3 teogravity.py cli-install.")
     receipt = json.loads(receipt_path.read_text())
-    if receipt.get("archive_sha512") != cli_spec()["sha512"] or digest(binary) != receipt.get("sha256"):
+    if (receipt.get("version") != spec["version"] or receipt.get("archive_sha512") != spec["sha512"]
+            or digest(binary) != receipt.get("sha256")):
         raise Error("Официальный CLI изменился после установки; запуск остановлен.")
     verify_cli_signature(binary)
     return binary
@@ -226,18 +236,12 @@ def cli_command(binary, arguments):
     forwarded = list(arguments)
     if forwarded[:1] == ["--"]:
         forwarded.pop(0)
-    # TeoGravity's primary entry is an ordinary persistent TUI, not a custom
-    # agent or per-request/headless bridge. This is not a billing-rate claim.
     for value in forwarded:
         flag = value.split("=", 1)[0]
-        if flag in ("--agent", "-p", "--print", "--prompt", "--remote-agent") or (value.startswith("-p") and not value.startswith("--")):
-            raise Error("TeoGravity запускает обычный интерактивный CLI без --agent и headless-режима.")
-        if flag in ("--continue", "--conversation", "--resume", "-c", "-r") or (
-            value.startswith(("-c", "-r")) and not value.startswith("--")
-        ):
-            raise Error("Нужна новая default-сессия: тип агента в старой беседе не проверен. См. docs/QUOTA.md.")
+        if flag in ("-p", "--print", "--prompt") or (value.startswith("-p") and not value.startswith("--")):
+            raise Error("Для этого запуска нужна интерактивная TUI-сессия.")
     if forwarded and not forwarded[0].startswith("-"):
-        raise Error("Основной запуск предназначен для интерактивного CLI, не для API/ACP-моста.")
+        raise Error("Основной запуск предназначен для интерактивного CLI.")
     return [str(binary)] + forwarded
 
 
@@ -304,13 +308,9 @@ def load_config(path=CONFIG):
     return c
 
 
-def patch_bytes(data):
-    for old, new, expected in PATCHES:
-        if len(old) != len(new) or data.count(old) != expected or data.count(new):
-            raise Error("Сигнатуры не совпали с проверенной сборкой. Патч остановлен.")
-    for old, new, _ in PATCHES:
-        data = data.replace(old, new)
-    return data
+def desktop_path(config):
+    base = Path(config["app"])
+    return base.with_name(f"{base.stem}-{manifest()['version']}.app")
 
 
 def verify_original(source, spec):
@@ -329,40 +329,21 @@ def verify_original(source, spec):
 def prepare(args):
     mac_only()
     source = Path(args.source).expanduser().absolute()
-    destination = DEFAULT_APP
+    destination = desktop_path(load_config())
     spec = manifest()
     verify_original(source, spec)
     if destination.exists() or destination.is_symlink():
-        raise Error(f"{destination} уже существует. Сохраните/переименуйте её перед переустановкой.")
+        verify_original(destination, spec)
+        print(f"Проверенная копия уже установлена: {destination}")
+        return
     destination.parent.mkdir(parents=True, exist_ok=True)
-    STATE.mkdir(mode=0o700, parents=True, exist_ok=True)
-    # Stage in the destination's filesystem; publish only after signature verification.
     with tempfile.TemporaryDirectory(prefix=".teogravity-", dir=destination.parent) as tmp:
-        copy = Path(tmp) / "TeoGravity.app"
-        run(["/usr/bin/ditto", source, copy])
-        server = copy / LS_REL
-        data = patch_bytes(server.read_bytes())
-        server.write_bytes(data)
-        run(["/usr/bin/codesign", "--force", "--sign", "-", server])
-        entitlements = plistlib.loads(run(["/usr/bin/codesign", "-d", "--entitlements", ":-", source]).stdout)
-        entitlements["com.apple.security.cs.disable-library-validation"] = True
-        ent = Path(tmp) / "entitlements.plist"
-        ent.write_bytes(plistlib.dumps(entitlements))
-        # Keep Google identifiers/frameworks; re-seal the changed outer bundle only.
-        run(["/usr/bin/codesign", "--force", "--sign", "-", "--preserve-metadata=identifier,flags,runtime",
-             "--entitlements", ent, copy])
-        run(["/usr/bin/codesign", "--verify", "--deep", "--strict", copy])
-        # A verified, locally modified copy is not a notarized Google release.
-        # Remove quarantine only from this new copy, never from /Applications or the OS.
-        run(["/usr/bin/xattr", "-dr", "com.apple.quarantine", copy])
-        receipt = {"tool_version": VERSION, "base_version": spec["version"],
-                   "original_ls_sha256": spec["language_server_sha256"],
-                   "patched_ls_sha256": digest(server), "ad_hoc_signed": True,
-                   "disable_library_validation": True}
-        os.rename(copy, destination)
-    atomic_json(STATE / "installation.json", receipt)
-    print(f"Локальная копия подготовлена: {destination}")
-    print("Запуск: ./start.command. Войдите своим Google-аккаунтом в отдельном профиле.")
+        staged = Path(tmp) / "Antigravity.app"
+        run(["/usr/bin/ditto", source, staged])
+        verify_original(staged, spec)
+        staged.rename(destination)
+    print(f"Установлен официальный Antigravity App {spec['version']}: {destination}")
+    print("Запуск: ./start-desktop.command")
 
 
 def fetch(args):
@@ -371,24 +352,23 @@ def fetch(args):
     cache = STATE / "downloads"
     cache.mkdir(mode=0o700, parents=True, exist_ok=True)
     archive = cache / f"Antigravity-{spec['version']}-arm64.dmg"
-    if archive.exists() or archive.is_symlink():
-        raise Error(f"Архив уже существует: {archive}. Для установки используйте prepare с .app из DMG.")
-    # Download to a fresh private file; TLS is verified; no third-party mirrors.
-    fd, temp = tempfile.mkstemp(prefix="download-", suffix=".dmg", dir=cache)
-    try:
-        with os.fdopen(fd, "wb") as output, urllib.request.urlopen(spec["official_dmg_url"], timeout=60) as response:
-            final = urllib.parse.urlsplit(response.url)
-            if final.scheme != "https" or final.hostname != "storage.googleapis.com":
-                raise Error("Неожиданный адрес скачивания.")
-            shutil.copyfileobj(response, output)
-        if Path(temp).stat().st_size != spec["dmg_size"]:
-            raise Error("Размер официального DMG не совпал.")
-        run(["/usr/bin/hdiutil", "verify", temp])
-        os.rename(temp, archive)
-    finally:
-        if os.path.exists(temp):
-            os.unlink(temp)
-    # Attach read-only; prepare checks Google's code signature and the pinned LS hash.
+    if archive.is_symlink():
+        raise Error("Архив не должен быть симлинком.")
+    if not archive.exists():
+        with tempfile.TemporaryDirectory(prefix="download-", dir=cache) as tmp:
+            staged = Path(tmp) / "Antigravity.dmg"
+            with urllib.request.urlopen(spec["official_dmg_url"], timeout=60) as response:
+                final = urllib.parse.urlsplit(response.url)
+                if final.scheme != "https" or final.hostname != "storage.googleapis.com":
+                    raise Error("Неожиданный адрес скачивания.")
+                with staged.open("wb") as output:
+                    shutil.copyfileobj(response, output)
+            if digest(staged) != spec["dmg_sha256"]:
+                raise Error("SHA-256 скачанного DMG не совпал.")
+            staged.rename(archive)
+    if archive.stat().st_size != spec["dmg_size"] or digest(archive) != spec["dmg_sha256"]:
+        raise Error("Размер или SHA-256 сохранённого DMG не совпал.")
+    run(["/usr/bin/hdiutil", "verify", archive])
     mounted = plistlib.loads(run(["/usr/bin/hdiutil", "attach", "-readonly", "-nobrowse", "-plist", archive]).stdout)
     mounts = [Path(x["mount-point"]) for x in mounted["system-entities"] if "mount-point" in x]
     try:
@@ -404,8 +384,9 @@ def fetch(args):
 def proxy_env(port, profile):
     env = dict(os.environ)
     url = f"socks5://127.0.0.1:{port}"
-    for key in ("AG_LS_PROXY", "HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy", "ALL_PROXY", "all_proxy"):
+    for key in ("HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy", "ALL_PROXY", "all_proxy"):
         env[key] = url
+    env.pop("AG_LS_PROXY", None)
     env["NO_PROXY"] = env["no_proxy"] = "127.0.0.1,localhost,::1"
     return env
 
@@ -480,14 +461,11 @@ def trace(port):
 def doctor(args):
     mac_only()
     c = load_config()
-    checks = {"configured": True, "version": VERSION, "app_exists": Path(c["app"]).exists()}
+    app = desktop_path(c)
+    checks = {"configured": True, "version": VERSION, "app_exists": app.exists()}
     if checks["app_exists"]:
-        run(["/usr/bin/codesign", "--verify", "--deep", "--strict", c["app"]])
-        receipt = json.loads((STATE / "installation.json").read_text())
-        checks["copy_signature_valid"] = True
-        checks["installed_ls_matches_receipt"] = digest(Path(c["app"]) / LS_REL) == receipt["patched_ls_sha256"]
-        if not checks["installed_ls_matches_receipt"]:
-            raise Error("Установленный language_server изменился после установки.")
+        verify_original(app, manifest())
+        checks.update(google_signature_valid=True, app_version=manifest()["version"])
     if args.network:
         with tunnel(c):
             checks["egress"] = trace(c["socks_port"])
@@ -500,12 +478,9 @@ def launch(args):
     mac_only()
     import fcntl
     c = load_config()
-    app = Path(c["app"])
+    app = desktop_path(c)
     executable = app / "Contents/MacOS/Antigravity"
-    receipt = json.loads((STATE / "installation.json").read_text())
-    if digest(app / LS_REL) != receipt["patched_ls_sha256"]:
-        raise Error("Копия изменилась. Повторная проверка/установка необходима.")
-    run(["/usr/bin/codesign", "--verify", "--deep", "--strict", app])
+    verify_original(app, manifest())
     lock_path = STATE / "launcher.lock"
     if lock_path.is_symlink():
         raise Error("Файл блокировки является симлинком.")
@@ -519,7 +494,9 @@ def launch(args):
         with tunnel(c) as ssh:
             print("Туннель проверен:", json.dumps(trace(c["socks_port"]), ensure_ascii=False), flush=True)
             with private_log(STATE / "app.log") as log:
-                proc = subprocess.Popen([str(executable), f"--user-data-dir={profile}"], env=proxy_env(c["socks_port"], profile),
+                proxy = f"socks5://127.0.0.1:{c['socks_port']}"
+                command = [str(executable), f"--user-data-dir={profile}", f"--proxy-server={proxy}"]
+                proc = subprocess.Popen(command, env=proxy_env(c["socks_port"], profile),
                                         stdin=subprocess.DEVNULL, stdout=log, stderr=log, start_new_session=True)
                 print("TeoGravity запущен. Закройте приложение или нажмите Ctrl+C для остановки своего туннеля.", flush=True)
                 try:
@@ -545,7 +522,7 @@ def main():
     cfg.add_argument("--port", type=int, default=18935)
     cfg.add_argument("--replace", action="store_true")
     cfg.set_defaults(func=configure)
-    prep = sub.add_parser("prepare", help="Создать копию из официального Antigravity 2.35.2 arm64")
+    prep = sub.add_parser("prepare", help="Создать копию из официального Antigravity App arm64")
     prep.add_argument("--source", default="/Applications/Antigravity.app")
     prep.set_defaults(func=prepare)
     sub.add_parser("fetch", help="Скачать закреплённый официальный DMG и подготовить копию").set_defaults(func=fetch)

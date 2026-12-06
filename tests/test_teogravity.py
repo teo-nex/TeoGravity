@@ -1,9 +1,12 @@
 import argparse
+import hashlib
+import io
 import json
 import os
 from pathlib import Path
 import plistlib
 import subprocess
+import tarfile
 import tempfile
 import unittest
 from unittest import mock
@@ -11,28 +14,17 @@ from unittest import mock
 import teogravity as tg
 
 
-class PatchTests(unittest.TestCase):
-    def test_exact_known_signature_counts_only(self):
-        source = b"\x00".join([b"ineligible"] * 13) + b"https_proxy"
-        result = tg.patch_bytes(source)
-        self.assertEqual(len(result), len(source))
-        self.assertEqual(result.count(b"inexigible"), 13)
-        self.assertEqual(result.count(b"AG_LS_PROXY"), 1)
-        self.assertNotIn(b"ineligible", result)
-
-    def test_unknown_or_partial_build_refused(self):
-        for source in (b"ineligible", b"ineligible" * 14 + b"https_proxy",
-                       b"ineligible" * 13, b"ineligible" * 13 + b"https_proxy" * 2,
-                       b"ineligible" * 13 + b"https_proxy" + b"AG_LS_PROXY"):
-            with self.subTest(source=len(source)), self.assertRaises(tg.Error):
-                tg.patch_bytes(source)
+class DesktopTests(unittest.TestCase):
+    def test_new_build_has_its_own_destination(self):
+        old = Path("/apps/TeoGravity.app")
+        self.assertEqual(tg.desktop_path({"app": str(old)}), old.with_name("TeoGravity-2.38.0.app"))
 
     def test_modified_source_refused_even_with_matching_version(self):
         with tempfile.TemporaryDirectory() as tmp:
             source = Path(tmp) / "Antigravity.app"
             (source / "Contents").mkdir(parents=True)
             (source / "Contents/Info.plist").write_bytes(plistlib.dumps({
-                "CFBundleShortVersionString": "2.35.2", "CFBundleIdentifier": "com.google.antigravity"}))
+                "CFBundleShortVersionString": tg.manifest()["version"], "CFBundleIdentifier": "com.google.antigravity"}))
             with mock.patch.object(tg, "run"), mock.patch.object(tg, "digest", return_value="wrong"):
                 with self.assertRaisesRegex(tg.Error, "SHA-256"):
                     tg.verify_original(source, tg.manifest())
@@ -42,7 +34,7 @@ class PatchTests(unittest.TestCase):
             source = Path(tmp) / "Antigravity.app"
             (source / "Contents").mkdir(parents=True)
             (source / "Contents/Info.plist").write_bytes(plistlib.dumps({
-                "CFBundleShortVersionString": "2.35.2", "CFBundleIdentifier": "com.google.antigravity"}))
+                "CFBundleShortVersionString": tg.manifest()["version"], "CFBundleIdentifier": "com.google.antigravity"}))
             spec = tg.manifest()
             with mock.patch.object(tg, "run") as run, mock.patch.object(tg, "digest", return_value=spec["language_server_sha256"]):
                 tg.verify_original(source, spec)
@@ -55,7 +47,7 @@ class PatchTests(unittest.TestCase):
             source = Path(tmp) / "Fake.app"
             (source / "Contents").mkdir(parents=True)
             (source / "Contents/Info.plist").write_bytes(plistlib.dumps({
-                "CFBundleShortVersionString": "2.35.2", "CFBundleIdentifier": "other"}))
+                "CFBundleShortVersionString": tg.manifest()["version"], "CFBundleIdentifier": "other"}))
             with mock.patch.object(tg, "run") as run:
                 with self.assertRaises(tg.Error):
                     tg.verify_original(source, tg.manifest())
@@ -123,14 +115,13 @@ class RuntimeTests(unittest.TestCase):
         self.assertEqual(tg.cli_command(Path("/official/agy"), []), ["/official/agy"])
         self.assertEqual(tg.cli_command(Path("/official/agy"), ["--", "--effort", "medium"]), ["/official/agy", "--effort", "medium"])
 
-    def test_unverified_conversation_agent_cannot_be_resumed(self):
-        for args in (["--continue"], ["-c"], ["--resume=id"], ["--conversation", "id"], ["-rid"]):
-            with self.subTest(args=args), self.assertRaisesRegex(tg.Error, "default"):
-                tg.cli_command(Path("/official/agy"), args)
+    def test_interactive_agents_and_resume_pass_to_google(self):
+        for args in (["--agent", "custom"], ["--remote-agent"], ["--resume=id"], ["-c"], ["-rid"]):
+            with self.subTest(args=args):
+                self.assertEqual(tg.cli_command(Path("/official/agy"), ["--"] + args), ["/official/agy", *args])
 
-    def test_custom_agent_and_per_request_headless_rejected(self):
-        for args in (["--agent", "custom"], ["--agent=custom"], ["-p", "hi"], ["-phi"],
-                     ["--print=hi"], ["--prompt", "hi"], ["--remote-agent"], ["acp"]):
+    def test_primary_entry_remains_interactive(self):
+        for args in (["-p", "hi"], ["-phi"], ["--print=hi"], ["--prompt", "hi"], ["acp"]):
             with self.subTest(args=args), self.assertRaises(tg.Error):
                 tg.cli_command(Path("/official/agy"), args)
 
@@ -143,11 +134,41 @@ class RuntimeTests(unittest.TestCase):
         self.assertEqual(env["AGY_CLI_DISABLE_AUTO_UPDATE"], "true")
         self.assertEqual(env["HTTPS_PROXY"], "socks5://127.0.0.1:18935")
 
+    def test_upgrade_installs_a_verified_release_alongside_the_previous_cli(self):
+        archive = io.BytesIO()
+        with tarfile.open(fileobj=archive, mode="w:gz") as tar:
+            member = tarfile.TarInfo("antigravity")
+            data = b"official cli fixture"
+            member.size = len(data)
+            tar.addfile(member, io.BytesIO(data))
+        archive.url = "https://storage.googleapis.com/example.tar.gz"
+        archive.seek(0)
+        spec = {"version": "2", "official_archive_url": archive.url,
+                "sha512": hashlib.sha512(archive.getvalue()).hexdigest()}
+        with tempfile.TemporaryDirectory() as tmp:
+            state = Path(tmp)
+            old = state / "cli" / "agy"
+            old.parent.mkdir()
+            old.write_bytes(b"previous")
+            with (mock.patch.object(tg, "STATE", state),
+                  mock.patch.object(tg, "cli_spec", return_value=spec),
+                  mock.patch.object(tg, "check_cli_platform"),
+                  mock.patch.object(tg, "verify_cli_signature"),
+                  mock.patch.object(tg.urllib.request, "urlopen", return_value=archive) as download):
+                tg.install_cli(None)
+                self.assertEqual(tg.verify_cli().read_bytes(), data)
+                tg.install_cli(None)
+                self.assertEqual(download.call_count, 1)
+            self.assertEqual(old.read_bytes(), b"previous")
+
     def test_official_cli_tampering_rejected_before_execution(self):
         with tempfile.TemporaryDirectory() as tmp, mock.patch.object(tg, "STATE", Path(tmp)):
-            (Path(tmp)/"cli").mkdir()
-            (Path(tmp)/"cli/agy").write_bytes(b"altered")
-            (Path(tmp)/"cli-installation.json").write_text(json.dumps({"sha256": "wrong", "archive_sha512": tg.cli_spec()["sha512"]}))
+            spec = tg.cli_spec()
+            release = Path(tmp) / "cli" / spec["version"]
+            release.mkdir(parents=True)
+            (release / "agy").write_bytes(b"altered")
+            (release / "receipt.json").write_text(json.dumps({
+                "version": spec["version"], "sha256": "wrong", "archive_sha512": spec["sha512"]}))
             with mock.patch.object(tg, "run") as run, self.assertRaises(tg.Error):
                 tg.verify_cli()
             run.assert_not_called()
@@ -156,7 +177,7 @@ class RuntimeTests(unittest.TestCase):
         before = dict(os.environ)
         env = tg.proxy_env(18935, Path("/tmp/test-profile"))
         self.assertEqual(dict(os.environ), before)
-        self.assertEqual(env["AG_LS_PROXY"], "socks5://127.0.0.1:18935")
+        self.assertEqual(env["HTTPS_PROXY"], "socks5://127.0.0.1:18935")
         self.assertEqual(env["HTTPS_PROXY"], env["https_proxy"])
         self.assertEqual(env["NO_PROXY"], "127.0.0.1,localhost,::1")
 

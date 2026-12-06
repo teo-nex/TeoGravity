@@ -6,7 +6,7 @@ TeoGravity — небольшой установщик и запускатель
 
 ## Установка через агента
 
-Передайте этот текст своему агенту с доступом к терминалу, например Codex или OpenCode. У вас должен быть доступ к приватному репозиторию TeoGravity и к своему VPS.
+Передайте этот текст своему агенту с доступом к терминалу, например Codex или OpenCode. Для установки нужен доступ по SSH к своему VPS.
 
 > Установи TeoGravity по инструкции из [AGENTS.md](AGENTS.md). Проверь Python, OpenSSH и curl. Помоги настроить SSH-алиас для **моего VPS** по [инструкции VPS](docs/VPS.md), сверить отпечаток SSH-сервера и проверить, что SSH-перенаправление работает. Если доступов пока нет, попроси адрес, имя SSH-пользователя и алиас. Приватный ключ и данные входа я использую локально.
 >
@@ -24,15 +24,23 @@ python3 teogravity.py cli-install
 python3 teogravity.py cli
 ```
 
-Сначала создайте **свой** SSH alias `teogravity-vps` по [инструкции VPS](docs/VPS.md). Доступ к приватному репозиторию должен быть выдан владельцем. Установщик проверяет закреплённый SHA-512 официального архива Google и на macOS дополнительно проверяет подпись Google. Перед каждым запуском сверяется хеш бинарника из receipt, а на macOS также подпись. Версия закреплена в `supported-builds.json`. Автообновление CLI отключено только для запущенного процесса.
+Сначала создайте **свой** SSH alias `teogravity-vps` по [инструкции VPS](docs/VPS.md). Установщик проверяет закреплённый SHA-512 официального архива Google и на macOS дополнительно проверяет подпись Google. Перед каждым запуском сверяется хеш бинарника из receipt, а на macOS также подпись. Версия закреплена в `supported-builds.json`. Автообновление CLI отключено только для запущенного процесса.
 
-Команда `python3 teogravity.py cli` запускает **одну обычную интерактивную TUI-сессию** без `--agent`, `--remote-agent` и `-p/--print`. На macOS также доступен `./start.command`. Эти режимы основной запускатель отклоняет. Модель выбирается внутри CLI через `/model`, квота смотрится через `/usage` и `/credits`. Можно передать обычный флаг, например `python3 teogravity.py cli -- --effort medium`. Для отдельного SSH-конфига передайте `--ssh-config ~/.ssh/config` перед `--`. Продолжение старых бесед через `--continue`/`--resume` отклоняется: их тип агента не проверен. Войти в Google и подтвердить доверие рабочей папке нужно самостоятельно; токены агенту не передаются. Окно терминала нужно оставить открытым.
+Команда `python3 teogravity.py cli` открывает интерактивную сессию. На macOS можно открыть `./start.command`. Для выбора своего агента передайте `python3 teogravity.py cli -- --agent ИМЯ`, для продолжения беседы — `python3 teogravity.py cli -- --continue`. Окно терминала держит SSH-туннель. Отдельный файл OpenSSH можно указать через `--ssh-config` перед разделителем `--`. Вход в Google и подтверждение доверия рабочей папке выполняет владелец аккаунта.
 
-**Повышенная ставка относится к custom agents.** В [ответе команды Antigravity](https://github.com/google-antigravity/antigravity-cli/issues/1890#issuecomment-7228660501) подтверждено намеренное повышение расхода для пользовательских и plugin agents; default и встроенные агенты сохраняют обычную ставку. Автор issue измерил ×4. Рекомендуемый путь — default agent с инструкциями в AGENTS.md/GEMINI.md или skills.
+**Квота custom agents.** 30 ноября 2026 года Google отменил повышенное списание для custom agents. Изменение применилось на сервере. Старый проектный hook выключен. Проверить использование квоты можно через `/usage` и `/credits`. [Ответ команды Antigravity](https://github.com/google-antigravity/antigravity-cli/issues/1890#issuecomment-7270213103) · [История изменения](docs/QUOTA.md)
 
-TeoGravity запускает default agent, а проектный hook блокирует создание custom-субагентов и вызовы с TypeName, отличным от встроенных `self`, `research`, `browser`. Глобальные плагины не изменяются. Hook нужно проверить через `/hooks` в новой сессии; блокировка при реальном вызове модели и экономия на нашем аккаунте пока не измерены. Настройка и ограничения — [QUOTA.md](docs/QUOTA.md).
+## Обновление существующей установки
 
-Старая копия desktop App сохранена как отдельный дополнительный режим: `./start-desktop.command`. Она **не** перенаправляется через CLI, и её не следует считать проверкой нового CLI-маршрута. Ниже описана её установка; для основного CLI она не нужна.
+В каталоге TeoGravity выполните:
+
+```sh
+git pull --ff-only
+python3 teogravity.py cli-install
+python3 teogravity.py cli -- --version
+```
+
+Команда установки помещает CLI **1.5.25** в отдельный каталог версии. Запускатель читает прежний SSH-алиас и порт. На macOS для установки desktop-клиента выполните `python3 teogravity.py fetch`, затем откройте `./start-desktop.command`.
 
 ## Optional Linux x64 CLI eligibility patch
 
@@ -48,7 +56,7 @@ Close CLI sessions before patching. The command accepts only the exact original 
 
 This changes the shared client eligibility branch, not only a country-specific check. OAuth and Google's server checks remain in place. The local four-byte change and CLI process startup were observed; a completed model response after patching has **not** been verified. Updates can replace the patch and require a newly verified build pin.
 
-This standalone command does not install Linux CLI support or change the managed `cli-install` / `cli` verification path described above. It applies to an executable that you installed yourself on Linux, including one installed by the Linux `cli-install` from this repository; run it through your existing proxy launcher.
+The optional legacy command supports only 1.5.19. The managed CLI in this release is 1.5.25.
 
 ## Что нужно
 
@@ -57,65 +65,19 @@ This standalone command does not install Linux CLI support or change the managed
 - Свой Google-аккаунт с доступом к Antigravity; подписка и её квоты остаются вашими.
 - SSH-вход по ключу без интерактивного пароля. Ключ с passphrase можно предварительно загрузить в системный ssh-agent.
 
-Основной CLI сейчас **1.5.19**. Дополнительная desktop-копия — **App 2.35.2 arm64** для macOS Apple Silicon.
+## Antigravity App на macOS
 
-## Дополнительно: прежняя desktop-копия
+Desktop-режим TeoGravity вырос из [AI Unlocker от confeden](https://github.com/confeden/Antigravity/releases/tag/v2.38.0.2). Прямой форк — [teo-nex/Antigravity](https://github.com/teo-nex/Antigravity). TeoGravity использует собственный запускатель и личный VPS. В релизе confeden v2.38.0.2 исправлены локальные соединения для голосового ввода и опрос отключённого группового прокси. Здесь loopback доступен напрямую, а внешние запросы приложения получают адрес локального SSH SOCKS. [Происхождение](docs/PROVENANCE.md)
 
-Отправной точкой для desktop-режима TeoGravity стал AI Unlocker от confeden. Я взял за основу решения из [релизов confeden/Antigravity](https://github.com/confeden/Antigravity/releases) и доработал их под TeoGravity, написав свой установщик и запуск через личный VPS. Подробности — в [PROVENANCE.md](docs/PROVENANCE.md).
-
-```sh
-git clone https://github.com/teo-nex/TeoGravity.git
-cd TeoGravity
-python3 --version
-```
-
-Доступ к приватному репозиторию должен быть выдан владельцем. Для HTTPS-клонирования при необходимости сначала выполните `gh auth login` и `gh auth setup-git` либо используйте SSH URL GitHub.
-
-1. Подготовьте VPS и alias `teogravity-vps` по [инструкции](docs/VPS.md). Проверьте fingerprint сервера и один раз войдите обычным SSH.
-2. Запишите только имя своего SSH alias:
-
-```sh
-python3 teogravity.py configure --ssh-alias teogravity-vps
-```
-
-3. Если официальный **App 2.35.2 arm64** уже установлен:
-
-```sh
-python3 teogravity.py prepare --source /Applications/Antigravity.app
-```
-
-Иначе скачайте и подготовьте закреплённую сборку прямо с Google:
+После настройки SSH установите официальный **Antigravity App 2.38.0** для Apple Silicon:
 
 ```sh
 python3 teogravity.py fetch
-```
-
-`fetch` загружает официальный DMG с `storage.googleapis.com`, проверяет его структуру и размер, монтирует read-only, проверяет подпись Google и точный SHA-256 language_server. Новую текущую версию вместо закреплённой он не подставляет.
-
-4. Проверьте установку и выход через свой VPS:
-
-```sh
 python3 teogravity.py doctor --network
-```
-
-5. Запустите:
-
-```sh
 ./start-desktop.command
 ```
 
-Можно дважды щёлкнуть `start-desktop.command` в Finder. Терминал остаётся открытым, пока работает launcher. Он поднимает SSH SOCKS только на `127.0.0.1`, проверяет выход и запускает `~/Applications/TeoGravity.app` напрямую. Просто открывать эту `.app` без launcher не нужно: так не задаётся её маршрут.
-
-Войдите **своим аккаунтом** в открывшемся Antigravity и попросите «Ответь OK». Установка использует отдельный Electron-профиль; системный Keychain и вспомогательные каталоги Google управляются самим Google и не обещают полной изоляции от других установок. Пароли и OAuth-коды агенту передавать не нужно.
-
-## Что меняется в дополнительной desktop-копии
-
-- Исходный `/Applications/Antigravity.app` остаётся без изменений.
-- В новой локальной копии для закреплённого language_server выполняются две замены одинаковой длины: локального поля eligibility и имени переменной прокси. Перед записью проверяются SHA-256 и число совпадений.
-- Изменённый language_server и внешняя копия подписываются ad hoc. У внешней копии сохраняются исходные entitlements и добавляется `disable-library-validation`. Это ослабляет проверку библиотек **у этой копии**, не у всей macOS.
-- Только с новой копии снимается quarantine. Gatekeeper, SIP и настройки безопасности системы глобально не отключаются.
-- Только запущенному процессу передаются SOCKS-переменные; системный VPN/прокси и другие приложения не перенастраиваются.
-- При завершении SSH launcher останавливает запущенную им копию. Он не убивает чужие процессы и не перезапускает OmniRoute.
+Если официальный App 2.38.0 уже есть, вместо скачивания используйте `python3 teogravity.py prepare --source /Applications/Antigravity.app`. TeoGravity сверяет SHA-256 образа при скачивании, версию приложения, подпись Google и хеш language_server. Копия устанавливается в `~/Applications/TeoGravity-2.38.0.app` рядом с прежней версией. Открывайте её через запускатель, чтобы активировать VPS. Сборка сохраняет оригинальную подпись Google и штатную проверку допуска аккаунта.
 
 ## Где лежат локальные данные
 
@@ -125,7 +87,7 @@ TeoGravity хранит конфигурацию, CLI, receipts и журнал 
 
 ## Обновления и ограничения
 
-- Автоматическое обновление модифицированной копии пока не поддерживается. Не нажимайте **Restart to Update**: старая тестовая копия отклоняла обновление из-за изменённой подписи. Все обновления требуют нового hash pin и повторной приёмки. Проверка receipt перед запуском откажет, если language_server поменялся.
+- Для обновления используйте сборку, закреплённую в `supported-builds.json`. Запускатель проверяет подпись и хеш перед запуском.
 - Прокси не увеличивает квоты и не снимает бан/ограничение подписки. Не обещается доступ для любого аккаунта или страны.
 - Приложение и сервис остаются предметом [условий Google Antigravity](https://antigravity.google/terms). Локальная работоспособность не означает одобрение такой модификации Google или гарантию сохранности аккаунта.
 - Подтверждённый сценарий и отдельные границы тестов описаны в [VERIFICATION.md](docs/VERIFICATION.md).
