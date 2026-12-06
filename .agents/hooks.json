@@ -1,6 +1,6 @@
 {
   "teogravity-default-agents": {
-    "enabled": false,
+    "enabled": true,
     "PreToolUse": [
       {
         "matcher": "^(invoke_subagent|define_subagent)$",

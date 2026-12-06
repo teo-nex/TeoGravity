@@ -8,8 +8,9 @@ BUILTINS = frozenset(("self", "research", "browser"))
 # binary (strings + reflection windows): image-generator (built-in subagent used for image
 # requests), research-google, deepagent, review-agent. Custom/plugin names stay blocked.
 EXTENDED_BUILTINS = BUILTINS | frozenset(("research-google", "image-generator", "deepagent", "review-agent"))
-REASON = ("The optional legacy TeoGravity hook restricts custom agents. "
-          "See docs/QUOTA.md for its scope and history.")
+REASON = ("TeoGravity uses the default agent and built-in subagents for the standard quota rate. "
+          "Put role instructions in the task prompt, AGENTS.md/GEMINI.md or skills; "
+          "do not define or invoke custom/plugin agents. See Antigravity CLI issue #1890.")
 
 
 def subagent_type_names(args):
