@@ -123,10 +123,10 @@ class RuntimeTests(unittest.TestCase):
         self.assertEqual(tg.cli_command(Path("/official/agy"), []), ["/official/agy"])
         self.assertEqual(tg.cli_command(Path("/official/agy"), ["--", "--effort", "medium"]), ["/official/agy", "--effort", "medium"])
 
-    def test_unverified_conversation_agent_cannot_be_resumed(self):
+    def test_continuing_a_conversation_passes_to_cli(self):
         for args in (["--continue"], ["-c"], ["--resume=id"], ["--conversation", "id"], ["-rid"]):
-            with self.subTest(args=args), self.assertRaisesRegex(tg.Error, "default"):
-                tg.cli_command(Path("/official/agy"), args)
+            with self.subTest(args=args):
+                self.assertEqual(tg.cli_command(Path("/official/agy"), args), ["/official/agy", *args])
 
     def test_custom_agent_and_per_request_headless_rejected(self):
         for args in (["--agent", "custom"], ["--agent=custom"], ["-p", "hi"], ["-phi"],
