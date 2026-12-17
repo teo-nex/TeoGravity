@@ -24,10 +24,22 @@ import urllib.parse
 
 VERSION = "0.4.0"
 ROOT = Path(__file__).resolve().parent
-STATE = Path.home() / (".local/state/teogravity" if sys.platform == "linux" else "Library/Application Support/TeoGravity")
-CONFIG = STATE / "config.json"
-DEFAULT_APP = Path.home() / "Applications/TeoGravity.app"
+
+
+def installation_paths(preview):
+    name = "TeoGravity Next" if preview else "TeoGravity"
+    if sys.platform == "linux":
+        state = Path.home() / ".local/state" / ("teogravity-next" if preview else "teogravity")
+    else:
+        state = Path.home() / "Library/Application Support" / name
+    return state, state / "config.json", Path.home() / "Applications" / (name + ".app")
+
+
+NEXT = False
+STATE, CONFIG, DEFAULT_APP = installation_paths(NEXT)
 LS_REL = Path("Contents/Resources/bin/language_server")
+LSREGISTER = Path("/System/Library/Frameworks/CoreServices.framework/Frameworks/"
+                  "LaunchServices.framework/Support/lsregister")
 PATCHES = ((b"ineligible", b"inexigible", "ineligible"), (b"https_proxy", b"AG_LS_PROXY", "https_proxy"))
 
 
@@ -78,13 +90,18 @@ def atomic_json(path, data):
             os.unlink(name)
 
 
+def builds():
+    return json.loads((ROOT / "supported-builds.json").read_text())
+
+
 def manifest():
-    return json.loads((ROOT / "supported-builds.json").read_text())["macos-arm64"]
+    return builds()["macos-arm64"]
 
 
 def cli_spec():
     key = "cli-linux-x64" if sys.platform == "linux" else "cli-macos-arm64"
-    return json.loads((ROOT / "supported-builds.json").read_text())[key]
+    pins = builds()
+    return (pins["next"] if NEXT else pins)[key]
 
 
 def check_cli_platform():
@@ -199,13 +216,14 @@ def install_cli(args):
     print(f"Установлен неизменённый официальный Antigravity CLI {spec['version']}.")
 
 
-def verify_cli():
-    binary = STATE / "cli/agy"
-    receipt_path = STATE / "cli-installation.json"
+def verify_cli(state=None, spec=None):
+    state = STATE if state is None else state
+    binary = state / "cli/agy"
+    receipt_path = state / "cli-installation.json"
     if binary.is_symlink() or not binary.is_file() or not receipt_path.is_file():
         raise Error("Сначала выполните python3 teogravity.py cli-install.")
     receipt = json.loads(receipt_path.read_text())
-    if receipt.get("archive_sha512") != cli_spec()["sha512"] or digest(binary) != receipt.get("sha256"):
+    if receipt.get("archive_sha512") != (spec or cli_spec())["sha512"] or digest(binary) != receipt.get("sha256"):
         raise Error("Официальный CLI изменился после установки; запуск остановлен.")
     verify_cli_signature(binary)
     return binary
@@ -288,8 +306,8 @@ def configure(args):
     print(f"Настройка сохранена локально: {CONFIG}")
 
 
-def load_config(path=CONFIG):
-    path = Path(path)
+def load_config(path=None):
+    path = CONFIG if path is None else Path(path)
     if path.is_symlink() or path.stat().st_mode & 0o077 or path.stat().st_uid != os.getuid():
         raise Error("Конфигурация должна быть обычным файлом с правами 0600.")
     c = json.loads(path.read_text())
@@ -297,6 +315,8 @@ def load_config(path=CONFIG):
     validate_port(c["socks_port"])
     if sys.platform == "darwin" and (not Path(c["app"]).is_absolute() or not Path(c["profile"]).is_absolute()):
         raise Error("Пути приложения и профиля должны быть абсолютными.")
+    if NEXT and sys.platform == "darwin" and (c["app"] != str(DEFAULT_APP) or c["profile"] != str(STATE / "profile")):
+        raise Error("Для --next нужен отдельный профиль. Повторите --next configure.")
     return c
 
 
@@ -380,7 +400,7 @@ def prepare(args):
         os.rename(copy, destination)
     atomic_json(STATE / "installation.json", receipt)
     print(f"Локальная копия подготовлена: {destination}")
-    print("Запуск: ./start-desktop.command. Войдите своим Google-аккаунтом в отдельном профиле.")
+    print("Запуск: python3 teogravity.py --next launch" if NEXT else "Запуск: ./start-desktop.command")
 
 
 def fetch(args):
@@ -420,8 +440,17 @@ def fetch(args):
             run(["/usr/bin/hdiutil", "detach", mount])
 
 
-def proxy_env(port, profile):
+def proxy_env(port, profile, home=None):
     env = dict(os.environ)
+    if NEXT or home is not None:
+        home = home or STATE / ("desktop-home" if profile else "cli-home")
+        home.mkdir(mode=0o700, parents=True, exist_ok=True)
+        env["HOME"] = str(home)
+        if sys.platform == "darwin":
+            # Keep macOS Keychain lookup on the user's real Foundation home.
+            env.pop("CFFIXED_USER_HOME", None)
+        for key in ("XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_CACHE_HOME", "XDG_STATE_HOME"):
+            env.pop(key, None)
     url = f"socks5://127.0.0.1:{port}"
     for key in ("AG_LS_PROXY", "HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy", "ALL_PROXY", "all_proxy"):
         env[key] = url
@@ -496,18 +525,68 @@ def trace(port):
     return {k: fields.get(k) for k in ("loc", "warp", "tls")}
 
 
+def updates_root():
+    return installation_paths(False)[0].with_name("TeoGravity Updates")
+
+
+def release_path(key):
+    root = updates_root()
+    if not isinstance(key, str) or not re.fullmatch(r"[a-f0-9]{32}", key):
+        raise Error("Некорректный идентификатор обновления.")
+    if root.is_symlink() or (root / key).is_symlink():
+        raise Error("Симлинк в каталоге обновлений.")
+    return root / key
+
+
+def activation():
+    path = updates_root() / "channels.json"
+    if path.parent.is_symlink() or path.is_symlink():
+        raise Error("Симлинк в конфигурации обновлений.")
+    if not path.exists():
+        return {"active": None, "pending": None}
+    channels = json.loads(path.read_text())
+    for key in ("active", "pending"):
+        if channels[key] is not None:
+            release_path(channels[key])
+    return channels
+
+
+def installed_desktop(config):
+    # Pre-0.4 installations used an unversioned bundle. Never guess after a failed verification.
+    receipt = STATE / "installation.json"
+    if not NEXT and receipt.is_file() and json.loads(receipt.read_text()).get("base_version") == "2.35.2":
+        return Path(config["app"])
+    return desktop_path(config)
+
+
+def desktop_paths(config):
+    active = None if NEXT else activation()["active"]
+    if active is None:
+        return installed_desktop(config), STATE, Path(config["profile"]), None
+    state = release_path(active)
+    paths = (state / "TeoGravity.app", state, state / "profile", state / "desktop-home")
+    if any(p.is_symlink() for p in paths) or not (paths[3] / ".gemini").is_dir():
+        raise Error("Повреждена рабочая копия. Проверьте обновление или выполните rollback.")
+    return paths
+
+
+def verify_desktop(app, state):
+    receipt = json.loads((state / "installation.json").read_text())
+    if digest(app / LS_REL) != receipt["patched_ls_sha256"]:
+        raise Error("Установленный language_server изменился после установки.")
+    run(["/usr/bin/codesign", "--verify", "--deep", "--strict", app])
+    return receipt
+
+
 def doctor(args):
     mac_only()
     c = load_config()
-    app = desktop_path(c)
+    app, state, _, _ = desktop_paths(c)
     checks = {"configured": True, "version": VERSION, "app_version": manifest()["version"], "app_exists": app.exists()}
     if checks["app_exists"]:
-        run(["/usr/bin/codesign", "--verify", "--deep", "--strict", app])
-        receipt = json.loads((STATE / "installation.json").read_text())
+        checks["app_version"] = verify_desktop(app, state)["base_version"]
         checks["copy_signature_valid"] = True
-        checks["installed_ls_matches_receipt"] = digest(app / LS_REL) == receipt["patched_ls_sha256"]
-        if not checks["installed_ls_matches_receipt"]:
-            raise Error("Установленный language_server изменился после установки.")
+        checks["installed_ls_matches_receipt"] = True
     if args.network:
         with tunnel(c):
             checks["egress"] = trace(c["socks_port"])
@@ -516,35 +595,77 @@ def doctor(args):
         raise Error("Сначала выполните prepare или fetch.")
 
 
+def prepare_desktop_profile(profile, home):
+    profile.mkdir(mode=0o700, parents=True, exist_ok=True)
+    if not NEXT and home is None:
+        return  # The original Stable profile keeps its own update preference.
+    path = profile / "app_storage.json"
+    if profile.is_symlink() or path.is_symlink() or (path.exists() and not path.is_file()):
+        raise Error("Недопустимый путь настроек профиля.")
+    settings = json.loads(path.read_text()) if path.exists() else {}
+    if not isinstance(settings, dict):
+        raise Error("Неверный формат app_storage.json. Настройки не изменены.")
+    # Electron's SettingsService stores boolean preferences as strings.
+    if settings.get("autoCheckForUpdates") != "false":
+        settings["autoCheckForUpdates"] = "false"
+        atomic_json(path, settings)
+
+
+def unregister_idle_previews():
+    """Keep inactive preview bundles from receiving the promoted app's notifications."""
+    import fcntl
+    if not LSREGISTER.is_file():
+        return
+    preview, _, app = installation_paths(True)
+    trial = updates_root().with_name("TeoGravity Trial")
+    versioned = desktop_path({"app": str(app)})
+    # Older previews used an unversioned bundle and the same launcher lock.
+    for state, bundle in ((preview, versioned), (preview, app), (trial, trial / "TeoGravity.app")):
+        lock = state / "launcher.lock"
+        if (state.is_symlink() or bundle.is_symlink() or not bundle.is_dir()
+                or not (state / "installation.json").is_file() or not lock.is_file()):
+            continue
+        try:
+            with os.fdopen(os.open(lock, os.O_RDONLY | os.O_NOFOLLOW)) as stream:
+                fcntl.flock(stream, fcntl.LOCK_SH | fcntl.LOCK_NB)
+                run([LSREGISTER, "-u", bundle], timeout=5)
+        except BlockingIOError:
+            continue  # An active preview owns its launcher lock.
+        except (Error, OSError, subprocess.TimeoutExpired) as exc:
+            if isinstance(exc, Error) and "-10814" in str(exc):
+                continue  # kLSApplicationNotFoundErr: already unregistered.
+            print(f"Не удалось убрать {bundle.name} из Launch Services: {exc}", file=sys.stderr)
+
+
 def launch(args):
     mac_only()
     import fcntl
     c = load_config()
-    app = desktop_path(c)
-    executable = app / "Contents/MacOS/Antigravity"
-    receipt = json.loads((STATE / "installation.json").read_text())
-    if digest(app / LS_REL) != receipt["patched_ls_sha256"]:
-        raise Error("Копия изменилась. Повторная проверка/установка необходима.")
-    run(["/usr/bin/codesign", "--verify", "--deep", "--strict", app])
     lock_path = STATE / "launcher.lock"
     if lock_path.is_symlink():
         raise Error("Файл блокировки является симлинком.")
-    with lock_path.open("a+") as lock:
+    with contextlib.ExitStack() as cleanup, lock_path.open("a+") as lock:
         try:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError as exc:
             raise Error("TeoGravity уже запущен этим launcher.") from exc
-        profile = Path(c["profile"])
-        profile.mkdir(mode=0o700, parents=True, exist_ok=True)
+        app, state, profile, home = desktop_paths(c)
+        verify_desktop(app, state)
+        executable = app / "Contents/MacOS/Antigravity"
+        prepare_desktop_profile(profile, home)
         with tunnel(c) as ssh:
+            if home is not None:
+                unregister_idle_previews()
             print("Туннель проверен:", json.dumps(trace(c["socks_port"]), ensure_ascii=False), flush=True)
             with private_log(STATE / "app.log") as log:
                 proxy = f"socks5://127.0.0.1:{c['socks_port']}"
                 command = [str(executable), f"--user-data-dir={profile}", f"--proxy-server={proxy}"]
-                proc = subprocess.Popen(command, env=proxy_env(c["socks_port"], profile),
+                proc = subprocess.Popen(command, env=proxy_env(c["socks_port"], profile, home),
                                         stdin=subprocess.DEVNULL, stdout=log, stderr=log, start_new_session=True)
                 print("TeoGravity запущен. Закройте приложение или нажмите Ctrl+C для остановки своего туннеля.", flush=True)
                 try:
+                    if NEXT and activation()["active"]:
+                        cleanup.callback(unregister_idle_previews)
                     while proc.poll() is None:
                         if ssh.poll() is not None:
                             raise Error("SSH-туннель завершился; запущенная нами копия будет остановлена.")
@@ -554,6 +675,7 @@ def launch(args):
 
 
 def main():
+    global NEXT, STATE, CONFIG, DEFAULT_APP
     # Closing the launcher terminal must clean up only its own child processes.
     def interrupted(signum, frame):
         raise KeyboardInterrupt
@@ -561,13 +683,14 @@ def main():
     signal.signal(signal.SIGHUP, interrupted)
     parser = argparse.ArgumentParser(description="TeoGravity — локальная копия Antigravity + собственный VPS")
     parser.add_argument("--version", action="version", version=VERSION)
+    parser.add_argument("--next", action="store_true", help="Отдельная тестовая установка App 2.41.2 и CLI 1.5.32")
     sub = parser.add_subparsers(dest="action", required=True)
     cfg = sub.add_parser("configure", help="Сохранить alias своего VPS локально")
     cfg.add_argument("--ssh-alias", required=True)
-    cfg.add_argument("--port", type=int, default=18935)
+    cfg.add_argument("--port", type=int)
     cfg.add_argument("--replace", action="store_true")
     cfg.set_defaults(func=configure)
-    prep = sub.add_parser("prepare", help="Создать копию из официального Antigravity App arm64")
+    prep = sub.add_parser("prepare", help="Создать копию из закреплённого Antigravity App arm64")
     prep.add_argument("--source", default="/Applications/Antigravity.app")
     prep.set_defaults(func=prepare)
     sub.add_parser("fetch", help="Скачать закреплённый официальный DMG и подготовить копию").set_defaults(func=fetch)
@@ -586,6 +709,17 @@ def main():
     cli.set_defaults(func=launch_cli)
     args = parser.parse_args()
     try:
+        NEXT = args.next
+        STATE, CONFIG, DEFAULT_APP = installation_paths(NEXT)
+        if NEXT:
+            if args.action == "cli-patch":
+                raise Error("Для --next доступен только неизменённый официальный CLI.")
+            for path in (STATE, STATE / "profile", STATE / "cli", STATE / "desktop-home",
+                         STATE / "cli-home", STATE / "downloads", DEFAULT_APP):
+                if path.is_symlink():
+                    raise Error(f"Симлинк в тестовой установке: {path}")
+        if args.action == "configure" and args.port is None:
+            args.port = 18936 if NEXT else 18935
         args.func(args)
     except KeyboardInterrupt:
         print("\nTeoGravity остановлен.")

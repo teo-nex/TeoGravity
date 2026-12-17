@@ -4,6 +4,7 @@ import os
 from pathlib import Path
 import plistlib
 import subprocess
+import sys
 import tempfile
 import unittest
 from unittest import mock
@@ -71,6 +72,95 @@ class PatchTests(unittest.TestCase):
 
 
 class ConfigTests(unittest.TestCase):
+    def test_next_config_does_not_replace_stable(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            def configure(*flags):
+                subprocess.run([sys.executable, str(tg.ROOT / "teogravity.py"), *flags,
+                                "configure", "--ssh-alias", "test-vps"], check=True,
+                               env=dict(os.environ, HOME=tmp), capture_output=True)
+
+            configure()
+            stable = next(Path(tmp).rglob("config.json"))
+            before = stable.read_bytes()
+            configure("--next")
+            self.assertEqual(stable.read_bytes(), before)
+            [preview] = set(Path(tmp).rglob("config.json")) - {stable}
+            old, new = json.loads(before), json.loads(preview.read_bytes())
+            self.assertEqual((old["socks_port"], new["socks_port"]), (18935, 18936))
+            if sys.platform == "darwin":
+                self.assertNotEqual(old["app"], new["app"])
+                self.assertNotEqual(old["profile"], new["profile"])
+
+    def test_next_pins_and_runtime_homes_are_separate(self):
+        self.assertEqual((tg.manifest()["version"], tg.cli_spec()["version"]), ("2.41.2", "1.5.19"))
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(tg, "NEXT", True), \
+                mock.patch.object(tg, "STATE", Path(tmp)):
+            self.assertEqual((tg.manifest()["version"], tg.cli_spec()["version"]), ("2.41.2", "1.5.32"))
+            cli = tg.cli_environment(18936)
+            desktop = tg.proxy_env(18936, Path(tmp) / "profile")
+            self.assertEqual(Path(cli["HOME"]), Path(tmp) / "cli-home")
+            self.assertEqual(Path(desktop["HOME"]), Path(tmp) / "desktop-home")
+            self.assertEqual(cli["HTTPS_PROXY"], "socks5://127.0.0.1:18936")
+            self.assertNotIn("AG_LS_PROXY", cli)
+
+    @mock.patch.object(tg, "NEXT", True)
+    @mock.patch.object(sys, "platform", "darwin")
+    @mock.patch.dict(os.environ, CFFIXED_USER_HOME="/temporary-home")
+    def test_next_keeps_macos_keychain_lookup_on_system_home(self):
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(tg, "STATE", Path(tmp)):
+            for env in (tg.cli_environment(18936), tg.proxy_env(18936, Path(tmp) / "profile")):
+                self.assertNotIn("CFFIXED_USER_HOME", env)
+                self.assertEqual(Path(env["HOME"]).parent, Path(tmp))
+            self.assertEqual(os.environ["CFFIXED_USER_HOME"], "/temporary-home")
+
+    def test_desktop_update_preference_is_scoped_to_managed_profiles(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            profile = Path(tmp) / "profile"
+            path = profile / "app_storage.json"
+            tg.prepare_desktop_profile(profile, None)
+            self.assertFalse(path.exists())
+            original = {"autoCheckForUpdates": "true", "projectsGroupBy": "project"}
+            tg.atomic_json(path, original)
+            tg.prepare_desktop_profile(profile, None)
+            self.assertEqual(json.loads(path.read_text()), original)
+            with mock.patch.object(tg, "NEXT", True):
+                tg.prepare_desktop_profile(profile, None)
+                self.assertEqual(json.loads(path.read_text()), dict(original, autoCheckForUpdates="false"))
+                with mock.patch.object(tg, "atomic_json") as write:
+                    tg.prepare_desktop_profile(profile, None)
+                    write.assert_not_called()
+            promoted = Path(tmp) / "promoted"
+            tg.prepare_desktop_profile(promoted, Path(tmp) / "desktop-home")
+            self.assertEqual(json.loads((promoted / path.name).read_text()), {"autoCheckForUpdates": "false"})
+
+    @mock.patch.object(tg, "NEXT", True)
+    def test_desktop_update_preference_refuses_corrupt_or_linked_settings(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            profile = Path(tmp)
+            path = profile / "app_storage.json"
+            for content in ("[", "[]"):
+                path.write_text(content)
+                with self.assertRaises((ValueError, tg.Error)):
+                    tg.prepare_desktop_profile(profile, None)
+                self.assertEqual(path.read_text(), content)
+            other = path.rename(profile / "other.json")
+            path.symlink_to(other)
+            with self.assertRaises(tg.Error):
+                tg.prepare_desktop_profile(profile, None)
+            self.assertEqual(other.read_text(), "[]")
+
+    def test_next_rejects_redirect_to_stable(self):
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.dict(os.environ, HOME=tmp):
+            stable, _, _ = tg.installation_paths(False)
+            preview, _, _ = tg.installation_paths(True)
+            stable.mkdir(parents=True)
+            preview.symlink_to(stable, target_is_directory=True)
+            result = subprocess.run([sys.executable, str(tg.ROOT / "teogravity.py"), "--next",
+                                     "configure", "--ssh-alias", "test-vps"], capture_output=True, text=True)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("Симлинк", result.stderr)
+            self.assertFalse((stable / "config.json").exists())
+
     def test_alias_cannot_inject_flags_or_shell(self):
         for alias in ("-oProxyCommand=sh", "me@host", "$(whoami)", "a b", "a;rm", "", "../a"):
             with self.subTest(alias=alias), self.assertRaises(tg.Error):
@@ -127,6 +217,40 @@ class ConfigTests(unittest.TestCase):
 
 
 class RuntimeTests(unittest.TestCase):
+    @mock.patch.object(tg, "run")
+    def test_notification_routing_skips_running_or_linked_previews(self, run):
+        import fcntl
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(Path, "home", return_value=Path(tmp)):
+            preview, _, app = tg.installation_paths(True)
+            trial = tg.updates_root().with_name("TeoGravity Trial")
+            for state in (preview, trial):
+                state.mkdir(parents=True)
+                (state / "launcher.lock").touch()
+                (state / "installation.json").write_text("{}")
+            app.mkdir(parents=True)
+            versioned = tg.desktop_path({"app": str(app)})
+            versioned.mkdir()
+            stable = tg.desktop_path({"app": str(tg.installation_paths(False)[2])})
+            stable.mkdir()
+            other = trial / "TeoGravity.app"
+            other.symlink_to(app, target_is_directory=True)
+            with mock.patch.object(tg, "LSREGISTER", Path(sys.executable)):
+                with (preview / "launcher.lock").open() as lock:
+                    fcntl.flock(lock, fcntl.LOCK_EX)
+                    tg.unregister_idle_previews()
+                    run.assert_not_called()
+                tg.unregister_idle_previews()
+                self.assertEqual([call.args[0][1:] for call in run.call_args_list], [["-u", versioned], ["-u", app]])
+                other.unlink()
+                other.mkdir()
+                run.reset_mock()
+                tg.unregister_idle_previews()
+                self.assertEqual([call.args[0][2] for call in run.call_args_list], [versioned, app, other])
+                run.side_effect = tg.Error("lsregister: failed to scan: -10814")
+                with mock.patch("sys.stderr") as stderr:
+                    tg.unregister_idle_previews()
+                    stderr.write.assert_not_called()
+
     def test_primary_cli_is_plain_interactive_without_agent_or_print(self):
         self.assertEqual(tg.cli_command(Path("/official/agy"), []), ["/official/agy"])
         self.assertEqual(tg.cli_command(Path("/official/agy"), ["--", "--effort", "medium"]), ["/official/agy", "--effort", "medium"])
