@@ -34,7 +34,7 @@ python3 teogravity.py cli
 
 ## Optional Linux x64 CLI eligibility patch
 
-For an already installed **Linux x64 Antigravity CLI 1.5.19**, an explicit patch command disables the local eligibility screen shown after OAuth, including a regional denial:
+For an already installed **Linux x64 Antigravity CLI 1.5.19 or 1.6.2**, an explicit patch command disables the local eligibility screen shown after OAuth, including a regional denial:
 
 ```sh
 python3 teogravity.py cli-patch --path "$HOME/.local/bin/agy"
@@ -42,9 +42,9 @@ python3 teogravity.py cli-patch --path "$HOME/.local/bin/agy"
 python3 teogravity.py cli-patch --path "$HOME/.local/bin/agy" --restore
 ```
 
-Close CLI sessions before patching. The command accepts only the exact original or patched SHA-256 pinned in `supported-builds.json`, checks the instruction bytes, retains a verified `agy.agybak`, and stages an atomic replacement with the executable permissions preserved. Unknown builds, symlinks and mismatched backups are refused. Existing backups are never overwritten. No executable, account data or credentials are included in the repository.
+Close CLI sessions before patching. The command accepts only the exact original or patched SHA-256 pinned in `supported-builds.json`, checks the instruction bytes, retains a verified `agy.agybak`, and stages an atomic replacement with the executable permissions preserved. Unknown builds, symlinks and mismatched backups are refused. Existing backups are never overwritten. If you upgrade from 1.5.19 to 1.6.2, move the old `agy.agybak` aside first so the backup of the new original can be kept. No executable, account data or credentials are included in the repository.
 
-This changes the shared client eligibility branch, not only a country-specific check. OAuth and Google's server checks remain in place. The local four-byte change and CLI process startup were observed; a completed model response after patching has **not** been verified. Updates can replace the patch and require a newly verified build pin.
+This changes the shared client eligibility branches, not only a country-specific check. OAuth and Google's server checks remain in place. The local four-byte changes (one in 1.5.19, two in 1.6.2), CLI process startup, and a completed print-mode model response on 1.6.2 with an existing login were observed; a fresh OAuth flow and server eligibility changes were not verified. Updates can replace the patch and require a newly verified build pin.
 
 This standalone command does not install Linux CLI support or change the managed `cli-install` / `cli` verification path described above. It applies to an executable that you installed yourself on Linux, including one installed by the Linux `cli-install` from this repository; run it through your existing proxy launcher.
 
@@ -55,7 +55,7 @@ This standalone command does not install Linux CLI support or change the managed
 - Свой Google-аккаунт с доступом к Antigravity; подписка и её квоты остаются вашими.
 - SSH-вход по ключу без интерактивного пароля. Ключ с passphrase можно предварительно загрузить в системный ssh-agent.
 
-Основной CLI: **1.5.19** для macOS и **1.6.0** для Linux/Windows x86_64 (закреплено в `supported-builds.json`). Дополнительная desktop-копия — **App 2.41.2 arm64** для macOS Apple Silicon.
+Основной CLI: **1.5.19** для macOS и **1.6.0** для Linux/Windows x86_64 (закреплено в `supported-builds.json`). Дополнительная desktop-копия — **App 2.41.2 arm64** для macOS Apple Silicon. Опциональный патч Linux x64 поддерживает закреплённые сборки **1.5.19** и **1.6.2**.
 
 ## Дополнительно: прежняя desktop-копия
 

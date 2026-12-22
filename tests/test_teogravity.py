@@ -73,6 +73,43 @@ class PatchTests(unittest.TestCase):
                 run.assert_not_called()
 
 
+class CliPatchTests(unittest.TestCase):
+    def test_cli_patch_applies_every_instruction_and_restores(self):
+        import hashlib
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            binary = root / "agy"
+            original = bytearray(b"\x11" * 64)
+            for offset in (8, 32):
+                original[offset:offset + 4] = bytes.fromhex("80 79 08 00")
+            patched = bytearray(original)
+            for offset in (8, 32):
+                patched[offset:offset + 4] = bytes.fromhex("48 85 c9 90")
+            (root / "supported-builds.json").write_text(json.dumps({"cli-patch-linux-x64": [{
+                "version": "1.6.2",
+                "original_sha256": hashlib.sha256(original).hexdigest(),
+                "patched_sha256": hashlib.sha256(patched).hexdigest(),
+                "patches": [
+                    {"offset": 8, "before": "80 79 08 00", "after": "48 85 c9 90"},
+                    {"offset": 32, "before": "80 79 08 00", "after": "48 85 c9 90"},
+                ],
+            }]}))
+            binary.write_bytes(original)
+            binary.chmod(0o700)
+            with mock.patch.object(tg, "ROOT", root), mock.patch.object(tg.sys, "platform", "linux"):
+                args = argparse.Namespace(path=str(binary), restore=False)
+                tg.patch_cli(args)
+                self.assertEqual(binary.read_bytes(), bytes(patched))
+                self.assertEqual((root / "agy.agybak").read_bytes(), bytes(original))
+                self.assertEqual(binary.stat().st_mode & 0o777, 0o700)
+                args.restore = True
+                tg.patch_cli(args)
+                self.assertEqual(binary.read_bytes(), bytes(original))
+                binary.write_bytes(b"modified")
+                with self.assertRaisesRegex(tg.Error, "SHA-256"):
+                    tg.patch_cli(argparse.Namespace(path=str(binary), restore=False))
+
+
 class ConfigTests(unittest.TestCase):
     def test_alias_cannot_inject_flags_or_shell(self):
         for alias in ("-oProxyCommand=sh", "me@host", "$(whoami)", "a b", "a;rm", "", "../a"):

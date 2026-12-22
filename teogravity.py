@@ -150,19 +150,22 @@ def verify_cli_signature(binary):
 
 
 def patch_cli(args):
-    """Patch only the pinned Linux x64 eligibility screen, or restore its backup."""
+    """Patch only a pinned Linux x64 eligibility screen, or restore its backup."""
     if sys.platform != "linux":
-        raise Error("cli-patch currently supports only the pinned Linux x64 build.")
-    spec = json.loads((ROOT / "supported-builds.json").read_text())["cli-patch-linux-x64"]
+        raise Error("cli-patch currently supports only pinned Linux x64 builds.")
+    builds = json.loads((ROOT / "supported-builds.json").read_text())["cli-patch-linux-x64"]
+    if isinstance(builds, dict):
+        builds = [builds]
     binary = Path(args.path).expanduser().absolute()
     backup = binary.with_name(binary.name + ".agybak")
     if binary.is_symlink() or not binary.is_file() or backup.is_symlink():
         raise Error("The CLI must be a regular file; CLI and backup symlinks are refused.")
     data = binary.read_bytes()
     current = hashlib.sha256(data).hexdigest()
+    spec = next((item for item in builds if current in (item["original_sha256"], item["patched_sha256"])), None)
+    if spec is None:
+        raise Error("Unsupported or modified CLI: SHA-256 does not match a pinned build.")
     original_hash, patched_hash = spec["original_sha256"], spec["patched_sha256"]
-    if current not in (original_hash, patched_hash):
-        raise Error("Unsupported or modified CLI: SHA-256 does not match the pinned build.")
     if backup.exists() and (not backup.is_file() or digest(backup) != original_hash):
         raise Error("Existing backup is not the pinned original; refusing to overwrite it.")
     if args.restore:
@@ -179,11 +182,14 @@ def patch_cli(args):
                 raise Error("CLI is patched but its verified .agybak backup is missing.")
             print("CLI eligibility screen is already patched.")
             return
-        offset = spec["offset"]
-        before, after = bytes.fromhex(spec["before"]), bytes.fromhex(spec["after"])
-        if len(before) != len(after) or data[offset:offset + len(before)] != before:
-            raise Error("Eligibility instruction bytes do not match; patch stopped.")
-        replacement = data[:offset] + after + data[offset + len(before):]
+        replacement = bytearray(data)
+        for patch in spec["patches"]:
+            offset = patch["offset"]
+            before, after = bytes.fromhex(patch["before"]), bytes.fromhex(patch["after"])
+            if len(before) != len(after) or offset < 0 or bytes(replacement[offset:offset + len(before)]) != before:
+                raise Error("Eligibility instruction bytes do not match; patch stopped.")
+            replacement[offset:offset + len(after)] = after
+        replacement = bytes(replacement)
         expected_hash = patched_hash
     if hashlib.sha256(replacement).hexdigest() != expected_hash:
         raise Error("Replacement SHA-256 does not match; CLI left unchanged.")
