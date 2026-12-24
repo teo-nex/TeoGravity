@@ -319,6 +319,23 @@ def launch_cli(args):
             stop_owned(proc)
 
 
+def orca(args):
+    config = load_config()
+    port = config["socks_port"]
+    with tunnel(config, ssh_config=args.ssh_config) as ssh:
+        print("Выход через VPS:", json.dumps(trace(port), ensure_ascii=False), file=sys.stderr)
+        if ssh.poll() is not None:
+            raise Error("SSH завершился во время проверки соединения.")
+        print("Orca > Settings > Agents > Antigravity", file=sys.stderr)
+        # Only print generated proxy settings, never the parent process environment.
+        for key, value in proxy_settings(port).items():
+            print(f"{key}={value}")
+        sys.stdout.flush()
+        print("Оставьте терминал открытым. Ctrl+C остановит туннель.", file=sys.stderr)
+        ssh.wait()
+        raise Error("SSH-туннель Orca завершился. Проверьте ssh.log перед новой сессией.")
+
+
 def validate_alias(alias):
     if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,127}", alias):
         raise Error("Нужен простой SSH alias из ~/.ssh/config, без @, пробелов и флагов.")
@@ -484,12 +501,23 @@ def fetch(args):
             run(["/usr/bin/hdiutil", "detach", mount])
 
 
-def proxy_env(port, profile):
-    env = dict(os.environ)
+def proxy_settings(port):
+    """Only these local settings are safe to export to Orca.
+
+    >>> settings = proxy_settings(12345)
+    >>> assert settings["HTTPS_PROXY"] == settings["https_proxy"] == "socks5://127.0.0.1:12345"
+    >>> assert set(settings) == {"HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY",
+    ...                          "http_proxy", "https_proxy", "all_proxy", "no_proxy"}
+    """
     url = f"socks5://127.0.0.1:{port}"
-    for key in ("AG_LS_PROXY", "HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy", "ALL_PROXY", "all_proxy"):
-        env[key] = url
+    env = dict.fromkeys(("HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy", "ALL_PROXY", "all_proxy"), url)
     env["NO_PROXY"] = env["no_proxy"] = "127.0.0.1,localhost,::1"
+    return env
+
+
+def proxy_env(port, profile):
+    env = {**os.environ, **proxy_settings(port)}
+    env["AG_LS_PROXY"] = env["HTTPS_PROXY"]
     return env
 
 
@@ -669,11 +697,14 @@ def main():
     cli.add_argument("--ssh-config", type=Path, help="Использовать отдельный файл конфигурации OpenSSH")
     cli.add_argument("cli_args", nargs=argparse.REMAINDER, help="Аргументы agy после --")
     cli.set_defaults(func=launch_cli)
+    orca_cmd = sub.add_parser("orca", help="Поднять SSH-туннель для Antigravity в Orca и вывести настройки агента")
+    orca_cmd.add_argument("--ssh-config", type=Path, help="Использовать отдельный файл конфигурации OpenSSH")
+    orca_cmd.set_defaults(func=orca)
     args = parser.parse_args()
     try:
         args.func(args)
     except KeyboardInterrupt:
-        print("\nTeoGravity остановлен.")
+        print("\nTeoGravity остановлен.", file=sys.stderr if args.action == "orca" else sys.stdout)
     except (Error, OSError, ValueError, KeyError, subprocess.TimeoutExpired) as exc:
         print(f"TeoGravity: {exc}", file=sys.stderr)
         return 1

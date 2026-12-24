@@ -32,6 +32,17 @@ python3 teogravity.py cli
 
 Старая копия desktop App сохранена как отдельный дополнительный режим: `./start-desktop.command`. Она **не** перенаправляется через CLI, и её не следует считать проверкой нового CLI-маршрута. Ниже описана её установка; для основного CLI она не нужна.
 
+## Antigravity в Orca
+
+Если локальная [Orca](https://orca.dev/docs/agents/native-chat) уже видит `agy`, оставьте запуск агента и вход в аккаунт за Orca. TeoGravity откроет один SSH-туннель для нескольких локальных сессий. Устанавливать ещё одну копию CLI или патчить бинарник для этого не нужно.
+
+1. Один раз настройте свой [SSH alias](docs/VPS.md) командой `python3 teogravity.py configure --ssh-alias teogravity-vps`. Если TeoGravity уже настроена, пропустите этот шаг.
+2. Запустите `python3 teogravity.py orca` в отдельном терминале и оставьте его открытым. Для отдельного файла OpenSSH добавьте `--ssh-config /path/to/config`. Если порт уже занят командой `cli`, сначала завершите её.
+3. В **Settings → Agents → Antigravity** добавьте выведенные строки `KEY=VALUE` в переменные окружения агента. Сохраните предыдущие значения для отката. Указывать глобальный прокси Orca не нужно.
+4. Откройте новую сессию Antigravity. Уже запущенные процессы сохраняют старое окружение. Проверка выхода через VPS подтверждает работу туннеля, но не доступность модели или допуск аккаунта.
+
+Для остановки закройте сессии и нажмите Ctrl+C в терминале TeoGravity. Orca хранит настройки между запусками. Перед следующей сессией снова запустите `python3 teogravity.py orca` или верните прежние значения переменных. При смене порта обновите их. TeoGravity не меняет профиль Orca и не останавливает её процессы при обрыве SSH.
+
 ## Optional Linux x64 CLI eligibility patch
 
 For an already installed **Linux x64 Antigravity CLI 1.5.19**, an explicit patch command disables the local eligibility screen shown after OAuth, including a regional denial:
